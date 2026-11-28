@@ -654,6 +654,8 @@ export class TurnEngine {
         // roll it back so the terminal doesn't stay stuck "busy" forever.
         this.turns.delete(paneId);
         if (err instanceof SubmitRefused) {
+          console.error(`[turn ${paneId}] ${new Date().toISOString()} submit refused: ${err.reason} (${err.message}); ` +
+            `probe=${err.composer.probe ?? "none"} stash=${err.composer.stash}`);
           const notice = backend === "herdr-core" && driver.kind === "codex" && err.reason === "agent-unverified"
             ? `⚠️ ${err.message}`
             : submitRefusedText(err.reason, backend, err.composer);

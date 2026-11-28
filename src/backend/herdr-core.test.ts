@@ -712,14 +712,14 @@ for (const [limit, hidden] of [["first probe", ""], ["hidden trailing space", " 
 }
 
 test("core refuses a partial paint, whitespace-only draft or existing stash without input", async () => {
-  for (const [paint, reason] of [
-    [PAINTS.empty!.slice(0, -8), "incomplete-screen"],
-    [PAINTS.space!, "incomplete-screen"],
-    [PAINTS.stashed!, "existing-stash"],
+  for (const [paint, reason, message] of [
+    [PAINTS.empty!.slice(0, -8), "incomplete-screen", /no complete paint/],
+    [PAINTS.space!, "incomplete-screen", /no composer in a \d+-byte paint/],
+    [PAINTS.stashed!, "existing-stash", /existing-stash/],
   ] as const) {
     await withCore([SUBMIT_TERMINAL], { paints: [paint] }, async (backend, fake) => {
       await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
-        (error) => error instanceof SubmitRefused && error.reason === reason);
+        (error) => error instanceof SubmitRefused && error.reason === reason && message.test(error.message));
       assert.deepEqual(writes(fake), []);
     });
   }

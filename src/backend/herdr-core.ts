@@ -487,7 +487,11 @@ export class HcBackend implements Terminals {
         }
         throw error;
       });
-      if (!observed || observed.terminal.screen !== "exact" || !observed.terminal.cols) throw refuse("incomplete-screen");
+      if (!observed) throw new SubmitRefused("incomplete-screen", "herdr-core: no complete paint within 2s");
+      if (observed.terminal.screen !== "exact" || !observed.terminal.cols) {
+        throw new SubmitRefused("incomplete-screen",
+          `herdr-core: screen=${observed.terminal.screen} cols=${observed.terminal.cols}`);
+      }
       if (observed.terminal.address !== address || claudeForegroundPid(observed.terminal) !== ref.pid) {
         throw refuse("agent-changed");
       }
@@ -495,7 +499,12 @@ export class HcBackend implements Terminals {
       const status = observed.terminal.status?.state;
       if (observed.terminal.status?.app !== CLAUDE_APP || current.status?.app !== CLAUDE_APP ||
           status !== current.status.state || (status !== "idle" && status !== "done")) throw refuse("not-idle");
-      return parseClaudeHcComposer(observed.ansi, observed.terminal.cols, observed.terminal.rows);
+      const view = parseClaudeHcComposer(observed.ansi, observed.terminal.cols, observed.terminal.rows);
+      if (!view) {
+        throw new SubmitRefused("incomplete-screen",
+          `herdr-core: no composer in a ${Buffer.byteLength(observed.ansi)}-byte paint (${observed.terminal.cols}x${observed.terminal.rows})`);
+      }
+      return view;
     };
     return submitClaudeComposer(text, ctx, {
       read,

@@ -17,7 +17,7 @@ export async function submitClaudeComposer(text: string, ctx: SubmitContext, ops
   const read = async () => {
     const view = await ops.read().catch((error: unknown) => {
       if (error instanceof SubmitRefused) throw new SubmitRefused(error.reason, error.message, composer);
-      throw refuse("incomplete-screen");
+      throw new SubmitRefused("incomplete-screen", `incomplete-screen: ${error instanceof Error ? error.message : String(error)}`, composer);
     });
     notCancelled();
     if (!view) throw refuse("incomplete-screen");
