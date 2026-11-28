@@ -1,6 +1,6 @@
 import type { BlindPermissionPrompt, VerifiedModelMenuPrompt, VerifiedPrompt } from "./prompt.js";
 import type { AgentDriver } from "../agents/driver.js";
-import { BackendUnavailable, type AgentInfo, type BackendName, type AgentRef, type ListResult, type ScreenSnapshot, UnknownTarget } from "./types.js";
+import { BackendUnavailable, CoreNotRunning, type AgentInfo, type BackendName, type AgentRef, type HcCodexPromptContext, type ListResult, type ScreenSnapshot, UnknownTarget } from "./types.js";
 import { backendForTarget } from "./target.js";
 
 export * from "./types.js";
@@ -44,12 +44,12 @@ export interface ComposerChannel {
 }
 
 export interface Terminals {
-  list(): Promise<ListResult>;
+  list(requiredBackend?: BackendName): Promise<ListResult>;
   get(target: string, proof?: "foreground"): Promise<AgentInfo | null>;
   exists(target: string): Promise<boolean>;
-  read(target: string, lines: number, region: "screen" | "history"): Promise<ScreenSnapshot>;
+  read(target: string, lines: number, region: "screen" | "history", hcCodex?: HcCodexPromptContext): Promise<ScreenSnapshot>;
   submit(ref: AgentRef, text: string, ctx: SubmitContext): Promise<SubmitOutcome>;
-  openAnswer(ref: AgentRef, prompt: VerifiedPrompt): AnswerChannel;
+  openAnswer(ref: AgentRef, prompt: VerifiedPrompt, purpose?: "claude-model-switch"): AnswerChannel;
   openModelAnswer(ref: AgentRef, prompt: VerifiedModelMenuPrompt): ModelAnswerChannel;
   openBlind(ref: AgentRef, prompt: BlindPermissionPrompt): BlindChannel;
   openComposer(ref: AgentRef, driver: AgentDriver): ComposerChannel;
@@ -84,11 +84,14 @@ export function createTerminals(backends: TerminalBackends): Terminals {
   };
 
   return {
-    async list(): Promise<ListResult> {
+    async list(requiredBackend?: BackendName): Promise<ListResult> {
       const agents: AgentInfo[] = [];
       const failures: ListResult["failures"] = [];
       const notices: string[] = [];
-      let complete = true;
+      let complete = !requiredBackend || backends[requiredBackend] !== null;
+      if (!complete && requiredBackend) {
+        failures.push({ backend: requiredBackend, reason: "Backend is disabled" });
+      }
       const results = await Promise.all(
         enabled.map(async ([name, backend]) => {
           try {
@@ -100,6 +103,8 @@ export function createTerminals(backends: TerminalBackends): Terminals {
       );
       for (const item of results) {
         if (!item.ok) {
+          if (item.name === "herdr-core" && item.error instanceof CoreNotRunning &&
+              enabled.length > 1 && requiredBackend !== item.name) continue;
           failures.push({ backend: item.name, reason: errorMessage(item.error) });
           complete = false;
           continue;
@@ -128,14 +133,14 @@ export function createTerminals(backends: TerminalBackends): Terminals {
     exists(target: string): Promise<boolean> {
       return backendFor(target).exists(target);
     },
-    read(target: string, lines: number, region: "screen" | "history"): Promise<ScreenSnapshot> {
-      return backendFor(target).read(target, lines, region);
+    read(target: string, lines: number, region: "screen" | "history", hcCodex?: HcCodexPromptContext): Promise<ScreenSnapshot> {
+      return backendFor(target).read(target, lines, region, hcCodex);
     },
     submit(ref: AgentRef, text: string, ctx: SubmitContext): Promise<SubmitOutcome> {
       return backendFor(ref.target).submit(ref, text, ctx);
     },
-    openAnswer(ref: AgentRef, prompt: VerifiedPrompt) {
-      return backendFor(ref.target).openAnswer(ref, prompt);
+    openAnswer(ref: AgentRef, prompt: VerifiedPrompt, purpose?: "claude-model-switch") {
+      return backendFor(ref.target).openAnswer(ref, prompt, purpose);
     },
     openModelAnswer(ref: AgentRef, prompt: VerifiedModelMenuPrompt) {
       return backendFor(ref.target).openModelAnswer(ref, prompt);

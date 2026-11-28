@@ -16,7 +16,7 @@ export async function submitClaudeComposer(text: string, ctx: SubmitContext, ops
   };
   const read = async () => {
     const view = await ops.read().catch((error: unknown) => {
-      if (error instanceof SubmitRefused) throw refuse(error.reason);
+      if (error instanceof SubmitRefused) throw new SubmitRefused(error.reason, error.message, composer);
       throw refuse("incomplete-screen");
     });
     notCancelled();
@@ -51,12 +51,14 @@ export async function submitClaudeComposer(text: string, ctx: SubmitContext, ops
   ) => {
     await recheck(expected, reason);
     notCancelled();
-    composer = { ...composer, ...next };
     try {
       await ops.key(...names);
-    } catch {
+    } catch (error) {
+      if (error instanceof SubmitRefused && error.reason === "cancelled") throw refuse("cancelled");
+      composer = { ...composer, ...next };
       throw refuse(reason);
     }
+    composer = { ...composer, ...next };
   };
   const probe = async (base: ClaudeComposer, reason: "probe-unverified" | "stash-unverified") => {
     const letter = composerProbeKey(base.draft);

@@ -30,6 +30,8 @@ import {
   previewAnchorIndex,
   parseCursorLabel as parseClaudeCursorLabel,
   stripFooterChrome,
+  SWITCH_MODEL_HEADING,
+  isClaudeModelSwitchConfirmation,
 } from "./prompts.js";
 import {
   extractAssistantText,
@@ -280,16 +282,14 @@ async function confirmOrcaAnswerReview(
 }
 
 /**
- * Runs a CLI slash command (`/model <name>`, ...) rather than a normal
- * conversational turn. These don't reliably show up in the session
- * transcript the way an LLM reply does, so this reads the result straight
- * off the pane.
+ * The model command's local output does not reliably appear as a transcript
+ * turn. Read it from the pane and confirm a model switch the user requested.
  */
-async function runClaudeSlashCommand(
+async function runClaudeModelCommand(
   terminals: Terminals,
   driver: AgentDriver,
   agent: AgentInfo,
-  command: string,
+  argsText: string,
   cancelled: () => boolean,
 ): Promise<ModelCommandResult> {
   const backend = backendForTarget(agent.ref.target);
@@ -311,15 +311,14 @@ async function runClaudeSlashCommand(
     }
     agent = current;
   }
-  const readResult = () => backend === "herdr"
-    ? terminals.read(agent.ref.target, 40, "history")
-    : terminals.read(agent.ref.target, 0, "screen");
-  const before = guarded ? await readResult().catch(() => null) : null;
+  const hc = backend === "herdr-core";
+  const readPane = () => terminals.read(agent.ref.target, hc ? 0 : 40, hc ? "screen" : "history");
+  const before = guarded ? await readPane().catch(() => null) : null;
   if (guarded && cancelled()) throw new SubmitRefused("cancelled", "model command cancelled");
   // Atomic submit — same reason as TurnEngine.startTurn: a separate
   // send-text + Enter races Claude Code's paste coalescing and can leave the
   // command unsent. Terminals.submit keeps it one server-side operation.
-  const submitOutcome = await terminals.submit(agent.ref, command, {
+  const submitOutcome = await terminals.submit(agent.ref, `/model ${argsText}`, {
     driver,
     cancelled: guarded ? cancelled : () => false,
     transcriptGrew: () => false,
@@ -327,62 +326,94 @@ async function runClaudeSlashCommand(
     pollIntervalMs: 0,
   });
 
-  if (guarded) {
-    const echoRow = `❯ ${command}`;
-    const oldEchoes = before?.complete ? before.text.split(/\r?\n/).filter((row) => row === echoRow).length : null;
+  const echoRow = `❯ /model ${argsText}`;
+  const oldEchoes = before?.complete ? before.text.split(/\r?\n/).filter((row) => row === echoRow).length : null;
+  const sameAgent = (current: AgentInfo) =>
+    current.agent === agent.agent && current.ref.pid !== null && current.ref.processStartedAt !== null &&
+    current.ref.pid === agent.ref.pid && current.ref.processStartedAt === agent.ref.processStartedAt &&
+    current.sessionId === agent.sessionId && current.ref.terminalInstance === agent.ref.terminalInstance;
+  const modelResult = (text: string): ModelCommandResult | null => {
+    if (oldEchoes === null) return null;
+    const rows = text.split(/\r?\n/);
+    if (rows.filter((row) => row === echoRow).length <= oldEchoes) return null;
+    const echo = rows.lastIndexOf(echoRow);
+    const output = /^\s*⎿\s+(Set model to .+)$/u.exec(rows[echo + 1] ?? "")?.[1];
+    if (!output || output.includes("`")) return null;
+    const tail = output.endsWith("saved as your default") && rows[echo + 2]?.trim() === "for new sessions"
+      ? " for new sessions" : "";
+    return { reply: "```\n" + output + tail + "\n```", submitOutcome };
+  };
+  if (backend === "herdr") {
     for (let i = 0; i < 10; i++) {
       await sleep(600);
-      const pane = await readResult().catch(() => null);
+      const pane = await readPane().catch(() => null);
       const current = await terminals.get(agent.ref.target, foreground).catch(() => null);
-      if (!pane?.complete || !current || current.ref.pid === null || current.ref.processStartedAt === null) continue;
-      if (current.ref.pid !== agent.ref.pid ||
-        current.ref.processStartedAt !== agent.ref.processStartedAt || current.sessionId !== agent.sessionId ||
-        current.ref.terminalInstance !== agent.ref.terminalInstance) break;
-      const rows = pane.text.split(/\r?\n/);
-      const echo = rows.lastIndexOf(echoRow);
-      const output = /^\s*⎿\s+(Set model to .+)$/u.exec(rows[echo + 1] ?? "")?.[1];
-      if (oldEchoes !== null && rows.filter((row) => row === echoRow).length > oldEchoes &&
-        output && !output.includes("`")) {
-        const tail = output.endsWith("saved as your default") && rows[echo + 2]?.trim() === "for new sessions"
-          ? " for new sessions" : "";
-        return { reply: "```\n" + output + tail + "\n```", submitOutcome };
-      }
+      if (!pane?.complete || !current) continue;
+      if (!sameAgent(current)) break;
+      const result = modelResult(pane.text);
+      if (result) return result;
       if (current.evidence.kind === "classified" && current.evidence.status === "blocked") break;
     }
     // The local switch is evidenced; sending keys to a follow-up menu would need its own capture.
     return { reply: `⚠️ ${backend} はモデル変更の入力を受け付けました。端末で結果を確認し、確認画面が出ていれば端末で選択してください。`, submitOutcome };
   }
 
+  const confirmAtTerminal = () => ({
+    reply: "⚠️ モデル切り替えを確認できませんでした。確認画面が表示されている場合は、ターミナルで回答してください。",
+    submitOutcome,
+  });
+  let confirmed = false;
   let settled = false;
   for (let i = 0; i < 10 && !settled; i++) {
     await sleep(600);
-    const cur = await terminals.get(agent.ref.target);
-    if (!cur) break;
-
+    if (hc && cancelled()) return confirmAtTerminal();
     // Some confirmation menus — notably "Switch model? ... this
     // conversation is cached, switching means the full history gets
     // re-read" — Herdr keeps classifying this menu as `idle` rather than
     // `blocked` (verified empirically). So inspect the pane for a parseable menu
     // on every iteration, not only when status says `blocked` — otherwise this
     // dialog is mistaken for "already settled" and left unanswered.
-    const paneText = (await terminals.read(agent.ref.target, 40, "history")).text;
+    const snapshot = await readPane();
+    const cur = await terminals.get(agent.ref.target);
+    if (!cur) break;
+    if (hc && (!snapshot.complete || !sameAgent(cur))) return confirmAtTerminal();
+    const paneText = snapshot.text;
     const menu = parsePermissionMenu(paneText);
+    if (hc && !menu && SWITCH_MODEL_HEADING.test(paneText)) return confirmAtTerminal();
     if (menu && menu.choices.length > 0) {
       const parsed = driver.parseBlockedPane(paneText);
-      if (parsed.kind === "question" || parsed.kind === "permission") {
+      if (hc) {
+        if (parsed.kind !== "permission" || !isClaudeModelSwitchConfirmation(parsed)) return confirmAtTerminal();
+        if (!confirmed && !cancelled()) {
+          confirmed = true;
+          try {
+            await terminals.openAnswer(agent.ref, parsed.verified, "claude-model-switch").digit(1);
+          } catch (error) {
+            if (error instanceof ExpectationLost) return confirmAtTerminal();
+            throw error;
+          }
+        }
+      } else if (parsed.kind === "question" || parsed.kind === "permission") {
         await terminals.openAnswer(agent.ref, parsed.verified).digit(Number(menu.choices[0].num));
       }
       continue;
     }
 
     const status = cur.evidence.kind === "classified" ? cur.evidence.status : "unknown";
+    if (hc) {
+      const result = modelResult(paneText);
+      if (result) return result;
+      if (status === "blocked") return confirmAtTerminal();
+      continue;
+    }
     if (status === "idle" || status === "done") {
       settled = true;
     }
   }
 
-  const raw = (await terminals.read(agent.ref.target, 40, "history")).text;
-  const snippet = stripFooterChrome(raw);
+  if (hc) return confirmAtTerminal();
+  const snapshot = await readPane();
+  const snippet = stripFooterChrome(snapshot.text);
   return { reply: "```\n" + snippet.slice(-1500) + "\n```", submitOutcome };
 }
 
@@ -698,6 +729,6 @@ export const claudeDriver: AgentDriver = {
   },
 
   async runModelCommand(terminals, agent, argsText, cancelled = () => false) {
-    return runClaudeSlashCommand(terminals, claudeDriver, agent, `/model ${argsText}`, cancelled);
+    return runClaudeModelCommand(terminals, claudeDriver, agent, argsText, cancelled);
   },
 };

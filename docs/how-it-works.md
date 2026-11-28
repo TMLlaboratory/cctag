@@ -47,7 +47,7 @@ roles.
 | | Role | Runs on | Can do |
 |---|---|---|---|
 | **Hub** | The one connection to Slack | A small always-on server (e.g. a small cloud VM) | Receives Slack messages and forwards them to the right person's Spoke. **Never touches Claude Code or the local terminal backends** |
-| **Spoke** | The local terminal connection | **Your own PC** | Lists, reads, and sends input to supported agents through enabled backends: Claude Code and Codex CLI on either; `omp` on Orca |
+| **Spoke** | The local terminal connection | **Your own PC** | Lists, reads, and sends input to supported agents. Claude Code and Codex CLI run on Herdr, Orca or herdr-core. `omp` runs on Orca |
 
 The important part: **the Hub has no way to reach your terminal.** Even if
 the Hub's server were compromised, it has no ability to control the Claude
@@ -140,21 +140,39 @@ drives it with `hc` (`CCTAG_HC_BIN`, default `~/.local/bin/hc`), so a person
 watching the Herdr app sees cctag's input arrive in the same terminal. Targets
 carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
 
-- **Discovery.** `hc ls` lists terminals; cctag offers local ones whose program
-  reports itself as `claude-code`, and skips other machines' terminals
-  (`machine/t7`), which belong to the Spoke on that machine. For each, the
-  foreground process id leads to `~/.claude/sessions/<pid>.json`, where Claude
-  Code records its session id and the directory its transcript is filed under.
-  A terminal without that record is not offered. Guarded writes also require
-  the native PID and process start time, which older session records may omit.
-  If they are missing, Slack asks the user to update Claude Code or type at
-  the terminal.
+- **Discovery.** cctag considers live local terminals that `hc ls` identifies
+  as `claude-code` or `codex`. For Claude Code, it checks with `hc get` that the foreground executable is
+  `claude` or `claude-code`, the foreground PID is a positive safe integer,
+  and the status app is either absent or `claude-code`. The foreground PID identifies
+  `~/.claude/sessions/<pid>.json`, which must contain a nonempty session ID and
+  a working directory string, the foreground PID, and a positive safe integer
+  `startedAt`; a Claude Code that writes either differently is not listed, so it cannot be connected. The executable
+  name comes from `hc get` as the OS reports it: a Claude Code that runs as
+  `node` (an npm install without the native binary) is not listed either. Remote terminals
+  (`machine/t7`) belong to the Spoke on that machine. For Codex, cctag verifies
+  the foreground process and uses the same `lsof` checks as Orca to find user
+  rollouts that the process alone has open for writing. A fresh
+  `codex --no-daemon` is eligible before its first rollout. If a rollout
+  cannot be bound to a terminal on a shared app server, cctag explains how
+  to start a per-terminal server.
 - **Status.** The core takes status only from what the program reports (OSC
   7501), not from the screen. Claude Code reports `blocked` while a question
-  or an approval is up, including the observed folder-trust screen in
-  Claude Code 2.1.330, and `done` after a turn. A program that reports nothing
-  has no status, which cctag treats as unknown.
-- **Writes.** For Claude Code on herdr and herdr-core, cctag checks a complete
+  or an approval is up, and `done` after a turn. Codex reports the same
+  states for command approvals and Plan mode questions. A program that reports nothing
+  has no status, which cctag treats as unknown. Claude Code has been observed
+  both reporting `blocked` and omitting status on its folder-trust screen.
+- **Writes.** Before each message, answer, model confirmation, or mode-change
+  write, cctag rechecks the foreground and Claude's session file. The
+  foreground PID, session ID, and recorded start time must match the values
+  observed at the start of the operation. An ordinary Slack answer requires
+  a complete visible screen with the same prompt and a `blocked` state before
+  and after the read. For an answer that takes several writes, cctag rechecks
+  the Claude identity and `blocked` state before each later write. Answer in
+  the terminal if cctag cannot verify the prompt or its state has changed.
+  The [Claude model-switch confirmation](#56-switching-model) can also be
+  answered while the state remains `done`.
+
+  For Claude Code on herdr and herdr-core, cctag checks a complete
   visible composer and the current foreground process before each write in
   the message submission sequence. The composer has full-width rules and
   valid visible footer text. Only the upper rule may contain the session name.
@@ -189,16 +207,36 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
   visible composer again before sending. A local key can still arrive after
   the positive check, including during reversal. The screen cannot confirm
   exact restoration of a stashed draft.
-  On herdr-core a message goes through `hc send`, which pastes the text and
-  presses Enter once nobody has typed for about three seconds, and refuses a
-  `blocked` program. Answers press named keys with `hc keys` (digits, arrows,
-  Enter, Esc, Shift+Tab). `hc` cannot paste arbitrary text without Enter,
+
+  For Codex, writes recheck the foreground PID and process start time. Messages
+  require an idle or done report and a recognizable composer. A Slack button
+  records the hc turn, blocked status timestamp, and verified rollout
+  identities and offsets observed when the button is published. cctag compares those values
+  around a complete screen capture and repeats the check on click before
+  sending one digit. A changed or unverified observation calls for an answer
+  at the terminal. The final check and the key write are separate hc calls.
+
+  A message goes through `hc send`, which pastes the text and
+  presses Enter, and refuses a `blocked` program. Answers and mode changes use named keys through `hc keys`
+  (digits, arrows, Enter, Shift+Tab). `hc` has no way to type text without pressing Enter,
   so free text is pasted with its Enter through `hc send --force`; a free-text
   answer to a multi-select question, which has to be typed and *not* submitted,
-  is refused before any key is sent. On herdr-core, a Slack image is converted
-  to `[Image #1]`. In the observed run, `hc send` submitted it with one Enter.
+  is refused before any key is sent. For Claude Code, a Slack image arrives as a real attachment
+  (`[Image #1]`). In the observed run, `hc send` submitted it with one Enter.
   Legacy herdr refuses Claude Code messages with images before writing to the
   terminal for the reason described in section 5.8.
+- **Codex replies.** Pairing follows the terminal across `/new` and resume.
+  Codex can keep both the old and new rollouts open through the next turn.
+  cctag records the end of each open rollout before sending and binds the
+  turn only when one candidate records the exact input sent and every eligible
+  candidate was readable. A competing task start ends the turn before cctag
+  offers any answer buttons. A newly observed
+  rollout is read from the beginning only when it was created after submission.
+  cctag checks the opened file's device and inode for both baselines and
+  reads. Once a turn is bound, a later task start ends collection before
+  the new task's output. When the input cannot be matched uniquely, check
+  the terminal. The watcher also needs a unique rollout to relay a turn
+  begun at the terminal.
 - **Starting the core.** Any `hc` command starts a stopped core, and a core
   passes the environment of whoever started it to every terminal. cctag
   therefore connects to the core's socket first and runs nothing when no core
@@ -209,8 +247,8 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
 ## 4. From `@cctag connect` to an actual conversation
 
 1. **`@cctag connect`** (owner only) → posts a Slack button menu built from
-   the enabled backends: Herdr's Claude Code/Codex agents and Orca's
-   Claude Code/Codex/`omp` agents
+   the enabled backends. Herdr provides Claude Code and Codex, Orca provides
+   Claude Code, Codex and `omp`, and herdr-core provides Claude Code and Codex.
 
    "Owner only" is not simply a narrowed permission. **The Spoke runs on the
    owner's own machine, so `connect` is choosing which of your own panes to
@@ -220,7 +258,8 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
    like in use" in the [README](../README.md)) — so what is restricted is
    *deciding what to attach*, not *using it*.
 2. Pick one → that thread (channel + thread_ts) and the backend-qualified
-   target (a Herdr pane or `orca:<paneKey>`) are recorded as a pairing
+   target (a Herdr pane, `orca:<paneKey>`, or `hc:<address>`) are recorded as a
+   pairing.
 
    Orca supports the same cctag features for Claude Code as Herdr, plus Codex
    CLI and `omp` text turns, output, and status. Codex approvals and OMP
@@ -314,22 +353,29 @@ pairing.
 For Claude Code, `@cctag model <name>` (e.g. `model opus`) forwards Claude's
 own `/model <name>` command rather than starting a normal conversational turn;
 the command's output doesn't reliably land in the session transcript. Claude
-Code model switching is supported on herdr, herdr-core and Orca. `omp` has no model
-command; Codex CLI uses its separate model and reasoning-level picker, covered
+Code model switching is supported on Herdr, Orca and herdr-core. `omp` has no model
+command; Codex CLI on Herdr uses its separate model and reasoning-level picker, covered
 in [usage.md](usage.md).
 
-`runClaudeSlashCommand()` submits the command through the paired backend.
-On herdr and herdr-core, it checks the session and foreground identity in
-the readback and relays a new "Set model to …" result from the screen.
-If it cannot verify the result, Slack directs the user to the terminal,
-where any "Switch model?" confirmation can be answered.
-On Orca, cctag confirms the first option of a recognized confirmation menu
-and trims the footer from the terminal output before posting it to Slack.
+The Claude driver sends the slash command through the backend's `submit`.
+On Orca and herdr-core, each poll checks for a confirmation menu. The driver
+reads the command output from the pane. On legacy herdr and herdr-core, it
+requires the same foreground process and a new command echo with a matching
+model result before relaying the output to Slack. On legacy herdr, answer
+any confirmation at the terminal.
 
-`TurnEngine` has a separate `externallyBusy` set alongside its normal turn
-tracking, so these TUI commands are treated as "busy" the same way an
-active turn is — this keeps the background watcher (section 5.5) from
-trying to watch the same instance a TUI command is currently driving.
+On herdr-core, the driver reads the full visible screen without scrollback.
+When it recognizes Claude's `Switch model?` confirmation, cctag compares
+the dialog in that complete capture with the dialog in a second complete
+capture. It verifies the same Claude process and session, and checks that the
+state stays unchanged before and after the second read. The confirmation
+can be answered in either `blocked` or `done`. cctag sends the affirmative
+key at most once per command. Claude Code resolves the model argument, and
+cctag authorizes the key from the verified dialog. If the screen or the
+confirmation cannot be verified, answer in the terminal.
+
+The model command holds the pane lease while it runs. The background watcher
+(section 5.5) treats the leased pane as busy.
 
 ## 5.6.1 Switching mode (the four Shift+Tab modes)
 
@@ -338,16 +384,15 @@ differently from switching model. These four modes have **no slash
 command** — the only way to change them in Claude Code is cycling with
 Shift+Tab. On Herdr, `pane send-keys shift+tab` is accepted but
 **delivers nothing Claude Code reacts to**. Empirically, sending the raw
-CSI Z sequence (`\x1b[Z`, backtab) via `pane send-text` does work — exposed
-as `HerdrClient.paneSendText()`.
+CSI Z sequence (`\x1b[Z`, backtab) via `pane send-text` works.
 
-Claude Code mode switching is also supported on Orca; that backend sends the
-backtab through its guarded composer channel.
+Orca sends the backtab through its guarded composer channel. herdr-core
+rechecks Claude's identity before sending each `hc keys … shift+tab`.
 
 `runModeCommand()` matches the mode with a closed loop: read the current
 mode off the footer status line (`⏸ manual mode on` / `⏵⏵ accept edits on` /
 `⏸ plan mode on` / `⏵⏵ auto mode on`), and while it differs from the target,
-send one CSI Z and re-read — repeating until it matches. Because it checks
+send one backtab and re-read — repeating until it matches. Because it checks
 after each press rather than computing a press count up front, it's robust
 to the ring order or footer wording changing across versions. Two
 safeguards: (1) if the current mode can't be read, it refuses to cycle
@@ -358,18 +403,20 @@ plan`.
 
 ## 5.6.2 Plan Mode over Slack
 
-Claude Code Plan Mode works on Herdr and Orca. When a plan-mode turn finishes,
-Claude Code shows a "Here is Claude's plan / ready to execute?" approval prompt
-(a kind of permission menu). On detecting it, cctag:
+Claude Code Plan Mode works on Herdr, Orca and herdr-core. When a plan-mode
+turn finishes, Claude Code shows a "Here is Claude's plan / ready to execute?"
+approval prompt. On herdr-core, answer at the terminal if cctag cannot
+verify the approval menu from a complete screen. When cctag recognizes the
+plan approval menu, it enables approval and feedback in the Slack thread.
 
-- **attaches the full plan as a `.md` file**. The plan is written to
+- cctag **attaches the full plan as a `.md` file** when it can locate it. The plan is written to
   `~/.claude/plans/<slug>.md`, and its path shows in the footer — but a
   narrow pane wraps and truncates that path, so the parsed path is only a
   hint: if it doesn't resolve to an existing file, cctag falls back to the
   **most-recently-modified file** in the plans directory (which Claude Code
-  writes right before the prompt) — see `resolvePlanFile()`;
-- posts **approval buttons** (proceed / proceed with auto mode);
-- lets you **reply with changes in the thread**. The approval menu has a
+  writes right before the prompt). See `resolvePlanFile()`.
+- cctag posts **approval buttons** (proceed / proceed with auto mode).
+- You can **reply with changes in the thread**. The approval menu has a
   "Tell Claude what to change" free-text option; a plain thread reply is fed
   into it (move the cursor to that option's number, type the feedback,
   Enter), which regenerates the plan and stays in plan mode — so you can

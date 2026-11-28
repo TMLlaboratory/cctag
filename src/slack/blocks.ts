@@ -211,7 +211,7 @@ export function selectedOptionIndices(body: unknown): number[] | null {
 }
 
 /** Renders an AskUserQuestion prompt read off the pane (one question at a time). */
-export function askUserQuestionBlocks(paneId: string, promptId: number, info: AskUserQuestionPaneInfo) {
+export function askUserQuestionBlocks(paneId: string, promptId: number, info: AskUserQuestionPaneInfo, allowFreeText = true) {
   const header = `❓ ${info.header}`;
   const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: `*${header}*\n${info.question}` } }];
 
@@ -311,7 +311,8 @@ export function askUserQuestionBlocks(paneId: string, promptId: number, info: As
   // it had fewer — and the missing ones were unanswerable.
   const hidden = info.options.length - shown.length;
   const hint =
-    hidden > 0
+    !allowFreeText ? "ボタンで選択できます。補足を入力する場合は端末で回答してください。"
+      : hidden > 0
       ? `ボタンは${MAX_OPTION_BUTTONS}件までです。残り${hidden}件を選ぶ場合や自由に答える場合は、このスレッドに返信してください`
       : "ボタンを押すか、このスレッドに返信すると自由記述で回答できます";
   blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: hint }] });
@@ -346,7 +347,10 @@ export function permissionBlocks(paneId: string, promptId: number, menu: Permiss
   const header = headerOverride ?? (danger ? "🚨 許可リクエスト（危険な可能性）" : "⚠️ 許可リクエスト");
   const blocks: unknown[] = [
     { type: "section", text: { type: "mrkdwn", text: `*${header}*` } },
-    { type: "section", text: { type: "mrkdwn", text: "```\n" + menu.snippet.slice(0, 2900) + "\n```" } },
+    ...(menu.snippet.match(/[\s\S]{1,2900}/gu) ?? []).map((text) => ({
+      type: "section",
+      text: { type: "plain_text", text, emoji: false },
+    })),
     {
       type: "actions",
       elements: menu.choices.slice(0, 5).map((c) => ({
