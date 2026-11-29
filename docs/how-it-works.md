@@ -205,8 +205,8 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
   the renderer puts it — in the footer, or right-aligned above the rules after
   whatever hints share that row (`ctrl+y to paste deleted text`, the
   logged-out notice) — and in any styling. On Claude Code 2.1.332 it stayed on
-  screen for minutes, through typing and those hints, in both the classic and
-  the fullscreen renderer.
+  screen through typing and those hints, for the ten minutes measured in the
+  classic renderer and the 75 seconds measured in the fullscreen one.
 
   cctag types no key and sends nothing when a stash is already shown (Ctrl+S
   would bring it back), when a typed draft meets a slash command or a message

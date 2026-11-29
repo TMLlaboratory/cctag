@@ -41,7 +41,7 @@ export function parseClaudeHcComposer(ansi: string, cols: number, rows?: number)
 function parseFrame(lines: string[], index: number, cols: number, column?: number, visibleNativeCaret = false): ClaudeComposer | null {
   // A multi-line or wrapped draft continues on indented rows between the prompt row and the lower rule.
   const plainRow = (at: number) => stripVTControlCharacters(lines[at] ?? "");
-  const promptRow = (at: number) => lines[at]!.startsWith(PROMPT);
+  const promptRow = (at: number) => lines[at]?.startsWith(PROMPT) === true;
   let start = index;
   while (start > 0 && !promptRow(start) && /^ {2}/u.test(plainRow(start))) start--;
   let end = index;

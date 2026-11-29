@@ -165,6 +165,11 @@ test("hc reports captured multi-line and wrapped drafts as unreadable input, not
   assert.equal(readShape("", pasted)?.content, "unreadable");
 });
 
+test("hc returns null when the reported caret lies below the painted rows", () => {
+  const paint = shapes.paints["classic-stashed-draft"]!;
+  assert.equal(parseClaudeHcComposer(paint.replace(/\x1b\[>4;2m\x1b\[\d+;/u, "\x1b[>4;2m\x1b[999;"), shapes.cols, shapes.rows), null);
+});
+
 test("hc reads a spinner above a Tip row as a running turn", () => {
   const lines = shapes.paints["classic-stashed-draft"]!.split("\r\n");
   const prompt = lines.findIndex((row) => row.startsWith("❯ "));

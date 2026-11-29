@@ -88,12 +88,14 @@ legacy shell startup rows are omitted.
   fullscreen composer whose caret is drawn as a reverse cell (right after
   `/model`) under `Not logged in · run /login · draft stashed`. Rows above the
   marker row were blanked in place; the inactive main screen of the
-  fullscreen paints was dropped. In the same sessions the marker stayed on
-  screen for minutes, through typing, Ctrl+U and the `ctrl+y` hint, in both
-  renderers.
+  fullscreen paints was dropped. In the same kind of sessions the marker
+  stayed on screen through typing, Ctrl+U and the `ctrl+y` hint, for the ten
+  minutes measured in the classic renderer and the 75 seconds measured in the
+  fullscreen one.
 - `hc-model-result.screen.json` stores `text`, `complete` and `how` from
   `hc read <terminal> --json` after `/model haiku` in a logged-out, safe-mode
-  Claude Code 2.1.330 session on hc 0.1.21 (classic renderer). The echoed row
+  Claude Code 2.1.330 session (classic renderer; the hc version was not
+  recorded). The echoed row
   is `❯ /model haiku` with a plain space, and the result row follows it. The
   scratch directory is replaced with `<scratch-workdir>`. The same command
   path, run against a fullscreen Claude Code 2.1.332 session on 2026-11-29,

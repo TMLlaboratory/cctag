@@ -618,7 +618,7 @@ test("core refuses a typed draft with no key when the message is a slash command
   }
 });
 
-test("core refuses captured multi-line and wrapped drafts as drafts, with no key", async () => {
+test("core refuses captured multi-line and wrapped drafts with no key", async () => {
   for (const name of ["classic-multiline", "fullscreen-multiline-first", "fullscreen-wrapped"]) {
     const paint = SHAPES.paints[name]!;
     await withCore([SUBMIT_TERMINAL], { paints: [paint], size: { cols: SHAPES.cols, rows: SHAPES.rows } }, async (backend, fake) => {
