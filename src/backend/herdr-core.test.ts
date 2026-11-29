@@ -436,7 +436,7 @@ test("a pairing made before Claude Code recorded its start time is refused every
     await assert.rejects(backend.submit({ ...ref("t1"), processStartedAt: null }, "go", CTX), (error) => {
       assert.ok(error instanceof SubmitRefused);
       assert.equal(error.reason, "agent-unverified");
-      assert.match(submitRefusedText(error.reason, "herdr-core"), /プロセス情報が不足.*Claude Code を新しい版に更新するか、端末から入力/u);
+      assert.match(submitRefusedText(error.reason, "herdr-core"), /前景で Claude Code を確認できなかった/u);
       return true;
     });
     assert.deepEqual(writes(fake), []);

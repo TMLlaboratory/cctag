@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { stripVTControlCharacters } from "node:util";
-import { parseClaudeHcComposer, parseClaudeHerdrComposer } from "./composer.js";
+import { parseClaudeHcComposer } from "./composer.js";
 
 const namedCapture: { cols: number; frame: string; inverseFrame: string } = JSON.parse(
   readFileSync(new URL("./__fixtures__/hc-named-composer.ansi.json", import.meta.url), "utf8"),
 );
-const namedRule = namedCapture.frame.split("\r\n").find((row) => row.includes(" test-name ─"))!;
-const plainNamedRule = stripVTControlCharacters(namedRule);
 const alternateCapture: { cols: number; rows: number; frame: string } = JSON.parse(
   readFileSync(new URL("./__fixtures__/hc-alternate-native-composer.ansi.json", import.meta.url), "utf8"),
 );
@@ -19,7 +16,6 @@ const suggestionText = "それでお願い、A4横1ページで作って";
 
 for (const [backend, parse, width] of [
   ["hc", parseClaudeHcComposer, 200],
-  ["herdr", parseClaudeHerdrComposer, 53],
 ] as const) {
   const captures: Record<"mode-default" | "mode-auto" | "slash-dropdown", string> = JSON.parse(
     readFileSync(new URL(`./__fixtures__/${backend}-composer.ansi.json`, import.meta.url), "utf8"),
@@ -38,12 +34,9 @@ for (const [backend, parse, width] of [
   });
 
   test(`${backend} recognizes a named upper rule and keeps the name in the frame`, () => {
-    const rows = (backend === "hc" ? namedCapture.inverseFrame : captures["mode-auto"]).split("\r\n");
+    const rows = namedCapture.inverseFrame.split("\r\n");
     const prompt = rows.findIndex((row) => row.startsWith("❯\u00a0"));
     assert.ok(prompt > 0);
-    if (backend === "herdr") {
-      rows[prompt - 1] = plainNamedRule.slice(-width);
-    }
     const parseNamed = (paint: string) => parse(paint, width, rows.length);
     const paint = rows.join("\r\n");
     const parsed = parseNamed(paint);

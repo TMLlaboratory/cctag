@@ -43,13 +43,7 @@ export function submitRefusedText(
       message = `⚠️ ${backend} の接続先エージェントが切り替わったため、送信しませんでした。再度送信してください。`;
       break;
     case "agent-unverified":
-      message = `⚠️ ${backend} の接続先を確認するためのプロセス情報が不足しています。送信していません。Claude Code を新しい版に更新するか、端末から入力してください。`;
-      break;
-    case "foreground-unverified":
-      message = `⚠️ ${backend} の端末で動いている Claude Code のプロセスを確認できなかったため、送信していません。端末から入力してください。`;
-      break;
-    case "legacy-claude-images":
-      message = "⚠️ 旧 Herdr の Claude Code では、画像の自動変換で送信が止まることがあるため、画像付きのメッセージは送信していません。端末から画像を送るか、画像を外して Slack から送り直してください。";
+      message = `⚠️ ${backend} の前景で Claude Code を確認できなかったため、送信しませんでした。端末の状態を確認してください。`;
       break;
     case "cancelled":
       message = `⚠️ ${backend} への送信を中止しました。`;
@@ -77,9 +71,7 @@ export function submitDraftNotice(outcome: SubmitOutcome, backend: BackendName):
 function withComposerState(message: string, composer: SubmitComposerState, backend: BackendName): string {
   const notes: string[] = [];
   if (composer.probe !== null) {
-    notes.push(backend === "orca"
-      ? `確かめのために打った \`${composer.probe}\` が入力欄に1文字残っているかもしれません。`
-      : `入力欄に、確認のために打った \`${composer.probe}\` 1文字や提案の文字が残っている可能性があります。端末で確認してください。`);
+    notes.push(`確かめのために打った \`${composer.probe}\` が入力欄に1文字残っているかもしれません。`);
   }
 
   if (composer.stash === "uncertain") {

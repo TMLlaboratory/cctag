@@ -45,7 +45,7 @@ export interface ComposerChannel {
 
 export interface Terminals {
   list(requiredBackend?: BackendName): Promise<ListResult>;
-  get(target: string, proof?: "foreground"): Promise<AgentInfo | null>;
+  get(target: string): Promise<AgentInfo | null>;
   exists(target: string): Promise<boolean>;
   read(target: string, lines: number, region: "screen" | "history", hcCodex?: HcCodexPromptContext): Promise<ScreenSnapshot>;
   submit(ref: AgentRef, text: string, ctx: SubmitContext): Promise<SubmitOutcome>;
@@ -123,8 +123,8 @@ export function createTerminals(backends: TerminalBackends): Terminals {
       }
       return { agents, failures, complete, notices };
     },
-    async get(target: string, proof?: "foreground"): Promise<AgentInfo | null> {
-      const agent = await backendFor(target).get(target, proof);
+    async get(target: string): Promise<AgentInfo | null> {
+      const agent = await backendFor(target).get(target);
       if (backendForTarget(target) === "herdr" && agent && backendForTarget(agent.ref.target) !== "herdr") {
         throw new BackendUnavailable(collisionMessage(agent));
       }

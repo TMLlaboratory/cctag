@@ -47,7 +47,6 @@ export interface AgentRef {
   readonly agentKind?: AgentKind;
   readonly sessionId?: string | null;
   readonly transcriptIdentity?: TranscriptIdentity;
-  readonly terminalInstance?: string;
 }
 
 export interface AgentInfo {
@@ -104,10 +103,8 @@ export class SubmitRefused extends Error {
       | "stash-unverified"
       | "gate"
       | "incomplete-screen"
-      | "agent-unverified"
-      | "foreground-unverified"
       | "agent-changed"
-      | "legacy-claude-images"
+      | "agent-unverified"
       | "cancelled"
       | "unsafe-text",
     message: string,
@@ -115,11 +112,6 @@ export class SubmitRefused extends Error {
   ) {
     super(message);
   }
-}
-
-export function legacySessionRefusal(expected: string | null | undefined, current: string | null) {
-  if ((expected || null) === (current || null)) return null;
-  return expected && current ? "agent-changed" : "foreground-unverified";
 }
 
 export class ExpectationLost extends Error {

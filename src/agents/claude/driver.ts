@@ -8,7 +8,6 @@ import {
   ExpectationLost,
   hasUnsendableC0Controls,
   SubmitRefused,
-  legacySessionRefusal,
   UNSENDABLE_TEXT_MESSAGE,
 } from "../../backend/types.js";
 import type { AgentInfo, AgentRef, ScreenSnapshot } from "../../backend/types.js";
@@ -292,35 +291,16 @@ async function runClaudeModelCommand(
   argsText: string,
   cancelled: () => boolean,
 ): Promise<ModelCommandResult> {
-  const backend = backendForTarget(agent.ref.target);
-  const guarded = backend === "herdr-core" || backend === "herdr";
-  const foreground = backend === "herdr" ? "foreground" : undefined;
-  if (foreground) {
-    const current = await terminals.get(agent.ref.target, foreground).catch(() => null);
-    const expectedTerminal = agent.ref.terminalInstance;
-    const currentTerminal = current?.ref.terminalInstance;
-    if (current && (current.agent !== agent.agent ||
-      (expectedTerminal && currentTerminal && currentTerminal !== expectedTerminal))) {
-      throw new SubmitRefused("agent-changed", "herdr agent no longer matches");
-    }
-    const sessionRefusal = current && legacySessionRefusal(agent.sessionId, current.sessionId);
-    if (sessionRefusal === "agent-changed") throw new SubmitRefused(sessionRefusal, "herdr session no longer matches");
-    if (!current || !expectedTerminal || !currentTerminal || sessionRefusal ||
-      current.ref.pid === null || current.ref.processStartedAt === null) {
-      throw new SubmitRefused("foreground-unverified", "herdr foreground process could not be verified");
-    }
-    agent = current;
-  }
-  const hc = backend === "herdr-core";
+  const hc = agent.backend === "herdr-core";
   const readPane = () => terminals.read(agent.ref.target, hc ? 0 : 40, hc ? "screen" : "history");
-  const before = guarded ? await readPane().catch(() => null) : null;
-  if (guarded && cancelled()) throw new SubmitRefused("cancelled", "model command cancelled");
+  const before = hc ? await readPane().catch(() => null) : null;
+  if (hc && cancelled()) throw new SubmitRefused("cancelled", "model command cancelled");
   // Atomic submit — same reason as TurnEngine.startTurn: a separate
   // send-text + Enter races Claude Code's paste coalescing and can leave the
   // command unsent. Terminals.submit keeps it one server-side operation.
   const submitOutcome = await terminals.submit(agent.ref, `/model ${argsText}`, {
     driver,
-    cancelled: guarded ? cancelled : () => false,
+    cancelled: hc ? cancelled : () => false,
     transcriptGrew: () => false,
     retryLimit: 0,
     pollIntervalMs: 0,
@@ -331,7 +311,7 @@ async function runClaudeModelCommand(
   const sameAgent = (current: AgentInfo) =>
     current.agent === agent.agent && current.ref.pid !== null && current.ref.processStartedAt !== null &&
     current.ref.pid === agent.ref.pid && current.ref.processStartedAt === agent.ref.processStartedAt &&
-    current.sessionId === agent.sessionId && current.ref.terminalInstance === agent.ref.terminalInstance;
+    current.sessionId === agent.sessionId;
   const modelResult = (text: string): ModelCommandResult | null => {
     if (oldEchoes === null) return null;
     const rows = text.split(/\r?\n/);
@@ -343,21 +323,6 @@ async function runClaudeModelCommand(
       ? " for new sessions" : "";
     return { reply: "```\n" + output + tail + "\n```", submitOutcome };
   };
-  if (backend === "herdr") {
-    for (let i = 0; i < 10; i++) {
-      await sleep(600);
-      const pane = await readPane().catch(() => null);
-      const current = await terminals.get(agent.ref.target, foreground).catch(() => null);
-      if (!pane?.complete || !current) continue;
-      if (!sameAgent(current)) break;
-      const result = modelResult(pane.text);
-      if (result) return result;
-      if (current.evidence.kind === "classified" && current.evidence.status === "blocked") break;
-    }
-    // The local switch is evidenced; sending keys to a follow-up menu would need its own capture.
-    return { reply: `⚠️ ${backend} はモデル変更の入力を受け付けました。端末で結果を確認し、確認画面が出ていれば端末で選択してください。`, submitOutcome };
-  }
-
   const confirmAtTerminal = () => ({
     reply: "⚠️ モデル切り替えを確認できませんでした。確認画面が表示されている場合は、ターミナルで回答してください。",
     submitOutcome,
@@ -373,9 +338,10 @@ async function runClaudeModelCommand(
     // `blocked` (verified empirically). So inspect the pane for a parseable menu
     // on every iteration, not only when status says `blocked` — otherwise this
     // dialog is mistaken for "already settled" and left unanswered.
-    const snapshot = await readPane();
+    const read = hc ? await readPane() : null;
     const cur = await terminals.get(agent.ref.target);
     if (!cur) break;
+    const snapshot = read ?? await readPane();
     if (hc && (!snapshot.complete || !sameAgent(cur))) return confirmAtTerminal();
     const paneText = snapshot.text;
     const menu = parsePermissionMenu(paneText);

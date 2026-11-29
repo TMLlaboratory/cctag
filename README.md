@@ -139,15 +139,14 @@ must be available.
 
 | | herdr | Orca | herdr-core |
 |---|:---:|:---:|:---:|
-| Claude Code | ✅ Send images at the terminal. Other features in the table above are supported. | ✅ everything in the table above | ✅ the features above. Use the terminal for unverified prompts and for free-text answers to multi-select questions |
+| Claude Code | ✅ everything in the table above | ✅ everything in the table above | ✅ the features above. Use the terminal for unverified prompts and for free-text answers to multi-select questions |
 | Codex CLI | ✅ | ✅ Turns, output and status, when Codex runs its own app server (Orca's default, “Run each Codex terminal on its own server”) and has had its first message. Approval prompts appear in Slack as “answer in the terminal”, and `model` is changed in the terminal | ✅ Turns, output, status, and buttons for verified approvals and questions. Start with `codex --no-daemon`. Use the terminal for question notes and model or mode changes |
 | oh-my-pi (`omp`) | — | ✅ Turns, output, status and `.cctag/outbox` uploads; incoming attachments are passed as paths. Prompts and approvals show “answer in the terminal” (no Slack answers, `mode`, `plan` or `model`) | — |
 
 herdr-core does not share agents with the herdr TUI; they are separate
 servers. cctag talks to the core with `hc`, and the Herdr app shows the same
-terminals, so what cctag types appears there as well. cctag checks the
-selected socket before running `hc` and uses that same socket for each call. When
-nothing listens on it (`HC_SOCKET`, or
+terminals, so what cctag types appears there as well. cctag never starts the
+core: when nothing listens on its socket (`HC_SOCKET`, or
 `~/.local/state/herdr-core/default/default.sock`), the backend reports that
 herdr-core is not running. Start the core yourself — through the Herdr app,
 launchd or `hc server start` — because a core takes the environment of whatever
@@ -164,24 +163,6 @@ PID and process start time, and uses the rollout written by that process for
 replies. Pairing stays with the terminal across `/new` and resume.
 See [herdr-core discovery and writes](docs/how-it-works.md#herdr-core-the-same-terminals-the-herdr-app-shows).
 
-If a Claude Code session record lacks the process information needed for
-guarded input, update Claude Code or enter the message in the terminal.
-
-On herdr and herdr-core, cctag checks the foreground Claude Code process and
-the visible composer before sending. The captured default (manual) and auto
-modes pass the composer check with a visible footer. cctag refuses to send
-when the footer has no visible text. That layout has no live capture.
-When cctag verifies a single-line draft, it stashes it and tests the composer
-for hidden whitespace before sending.
-If anything remains visible after stashing, the terminal needs a check.
-After a stashed send, Slack reports that exact restoration cannot be verified
-from the screen. Model changes and herdr-core messages with image attachments
-accept an empty composer or a verified suggestion. For Claude Code on the
-legacy herdr TUI, send images at the terminal or resend the Slack message
-without images. On legacy herdr, answer model-switch confirmations at the
-terminal. On herdr-core, cctag confirms once when it can verify the complete
-dialog and the same Claude session.
-
 On Orca, cctag identifies the agent from its pane key, process start time and
 foreground process group. For `omp`, it also verifies the transcript the
 process holds open for writing. The process identity is checked again
@@ -196,9 +177,10 @@ text a person typed, so before sending a Slack message into a non-empty
 composer cctag types one character to tell them apart and removes it again. A
 suggestion is replaced by the message. A typed draft is stashed with Ctrl+S,
 the message is sent, and Claude Code puts the draft back; this replaces any
-draft stashed earlier, because Claude Code keeps only one. A failed pre-send
-check stops submission. If the send outcome is unknown, Slack asks you to check
-the terminal. The restore behavior was verified with Claude Code 2.1.287.
+draft stashed earlier, because Claude Code keeps only one. When cctag cannot
+confirm what happened, it sends nothing and says in the thread what may be left
+in the composer. This was verified with Claude Code 2.1.287; on other versions
+a message may be refused while a suggestion is shown.
 
 For a fuller walkthrough of the mechanism — Hub/Spoke roles, how herdr's
 agent registry differs from raw pane access, why a turn ending is decided

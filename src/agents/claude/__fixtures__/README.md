@@ -51,10 +51,6 @@ legacy shell startup rows are omitted.
 - `hc-composer.ansi.json` contains read-only observer paints from herdr-core
   0.1.21 at 200 columns. It includes a middle caret, whitespace at the end,
   an intervening input after stash and the restored draft.
-- `herdr-composer.ansi.json` contains visible ANSI from the legacy herdr
-  0.9.5 socket API at 54 pane columns. It includes the local model result,
-  draft restoration and the local auth-error suggestion before and after
-  the reversible probe, both with and without a stash.
 
 - `hc-question.screen.json` — single-select question with the qa-guide pane to its right; the core reported `status.state: blocked`.
 - `hc-plan-approval.screen.json` — the plan-approval menu (`Ready to code?`); the core reported `blocked` with the message `approve plan`.

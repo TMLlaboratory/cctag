@@ -19,25 +19,13 @@ would have to keep. Pin an exact version if that matters to you.
   (`CCTAG_HC_BIN`, default `~/.local/bin/hc`). Its rows appear under
   `herdr-core · <directory>` in `@cctag connect`, and its targets carry an
   `hc:` prefix, so herdr and Orca pairings are unchanged. cctag never starts the
-  core and checks the selected socket before invoking `hc`. Answer free-text
-  multi-select questions in the terminal, because `hc` cannot type text
-  without pressing Enter.
+  core. A free-text answer to a multi-select question is answered in the
+  terminal there, because `hc` cannot type text without pressing Enter.
 - Codex CLI on herdr-core appears in the connect picker, accepts Slack turns,
   and posts replies from its verified rollout. Use `codex --no-daemon` for
   a per-terminal writer. The pairing follows the terminal across `/new`
   and resume. Verified command approvals and Plan mode questions have Slack
   buttons, with a terminal fallback for other screens.
-- Claude Code messages on herdr and herdr-core can temporarily stash a verified
-  single-line draft. Slack reports that exact restoration cannot be verified
-  from the screen. Model switches and herdr-core messages with image attachments
-  accept an empty composer or a verified suggestion and refuse a typed draft.
-  Legacy herdr refuses Claude Code messages with image attachments before
-  writing to the terminal. Send images at the terminal or resend the Slack
-  message without them.
-
-### Changed
-
-- Claude Code submissions on legacy herdr no longer retry Enter.
 
 ### Fixed
 
@@ -46,12 +34,7 @@ would have to keep. Pin an exact version if that matters to you.
   require a complete visible screen. If the approval cannot be read, cctag
   directs the user to the terminal. A verified Claude model-switch confirmation
   can also be answered while Claude reports `done`.
-- The captured default (manual) and auto permission modes pass the guarded
-  composer check on herdr and herdr-core with a valid visible footer. A paint
-  with no footer text is refused. There is no live capture of that layout.
-  The check now accepts a session name in the upper rule of the composer.
-  On herdr-core, it also reads the native caret from a verified fullscreen
-  paint and recognizes the fullscreen stash indicator.
+
 - A permission prompt in auto mode is again read as one prompt while its
   countdown runs. By 2.1.325, Claude Code had reworded the countdown to "will
   automatically block this request in 1:56, to avoid holding up an unattended

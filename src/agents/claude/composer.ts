@@ -43,13 +43,6 @@ export function parseClaudeHcComposer(ansi: string, cols: number, rows?: number)
   return parseFrame(lines, index, cols, column, !prefix[1]);
 }
 
-export function parseClaudeHerdrComposer(ansi: string, cols: number): ClaudeComposer | null {
-  const lines = ansi.split(/\r?\n/);
-  let index = lines.length - 1;
-  while (index >= 0 && !lines[index]?.startsWith("❯\u00a0")) index--;
-  return parseFrame(lines, index, cols);
-}
-
 function parseFrame(lines: string[], index: number, cols: number, column?: number, visibleNativeCaret = false): ClaudeComposer | null {
   const row = lines[index];
   const upper = stripVTControlCharacters(lines[index - 1] ?? "");

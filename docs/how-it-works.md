@@ -159,8 +159,8 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
   7501), not from the screen. Claude Code reports `blocked` while a question
   or an approval is up, and `done` after a turn. Codex reports the same
   states for command approvals and Plan mode questions. A program that reports nothing
-  has no status, which cctag treats as unknown. Claude Code has been observed
-  both reporting `blocked` and omitting status on its folder-trust screen.
+  — Claude Code on its folder-trust screen, for one — has no status, which
+  cctag treats as unknown.
 - **Writes.** Before each message, answer, model confirmation, or mode-change
   write, cctag rechecks the foreground and Claude's session file. The
   foreground PID, session ID, and recorded start time must match the values
@@ -171,42 +171,6 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
   the terminal if cctag cannot verify the prompt or its state has changed.
   The [Claude model-switch confirmation](#56-switching-model) can also be
   answered while the state remains `done`.
-
-  For Claude Code on herdr and herdr-core, cctag checks a complete
-  visible composer and the current foreground process before each write in
-  the message submission sequence. The composer has full-width rules and
-  valid visible footer text. Only the upper rule may contain the session name.
-  The caret is verified from inverse video or, on herdr-core, from the cursor
-  coordinates in a complete alternate-screen paint that matches the captured
-  layout. Native-caret drafts accept printable ASCII and supported Japanese
-  characters, including two-cell fullwidth forms and single-cell halfwidth
-  katakana and punctuation. Halfwidth voicing marks and combining sequences
-  are refused. Before writing, cctag requires enough display
-  cells for the probe character and one unpainted space inside the verified
-  width. Before stashing a native-caret draft, cctag probes for unpainted
-  trailing whitespace and returns the caret to its original position. Each
-  footer row must begin with at least two spaces followed by visible text. A
-  paint with no footer text is refused. Only a synthetic test covers that
-  layout. The captured `/model` dropdown is also refused because the footer
-  area contains a selection marker.
-  Legacy herdr gets the PID and process start time during guarded submission
-  and model readback. Guarded model and message submission report a change
-  when agent kind or terminal instance is known to differ, or when both known
-  session IDs differ. A session ID present in only one observation, or missing
-  foreground process proof, makes the identity unverified. If both session IDs
-  are absent, the remaining terminal and foreground checks still apply.
-  Ordinary status polling reads agent metadata.
-  A one-key probe distinguishes a suggestion from a typed draft. A verified
-  draft is stashed with Ctrl+S. At the first screen with the stash marker,
-  any visible text stops the send before another key is written. An initial
-  standalone suggestion can be replaced after its probe, reversal and a
-  fresh same-agent composer check succeed. Model commands and herdr-core
-  messages with images accept an empty composer or a verified suggestion.
-  An ordered Right and sentinel probe distinguishes a blank composer from
-  hidden whitespace. Once the sentinel has been removed, cctag checks the
-  visible composer again before sending. A local key can still arrive after
-  the positive check, including during reversal. The screen cannot confirm
-  exact restoration of a stashed draft.
 
   For Codex, writes recheck the foreground PID and process start time. Messages
   require an idle or done report and a recognizable composer. A Slack button
@@ -222,9 +186,9 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
   so free text is pasted with its Enter through `hc send --force`; a free-text
   answer to a multi-select question, which has to be typed and *not* submitted,
   is refused before any key is sent. For Claude Code, a Slack image arrives as a real attachment
-  (`[Image #1]`). In the observed run, `hc send` submitted it with one Enter.
-  Legacy herdr refuses Claude Code messages with images before writing to the
-  terminal for the reason described in section 5.8.
+  (`[Image #1]`), as on herdr, and the paste-then-Enter of `hc send` was not
+  swallowed by the conversion, so the Enter retry described in 5.8 is not used
+  on herdr-core.
 - **Codex replies.** Pairing follows the terminal across `/new` and resume.
   Codex can keep both the old and new rollouts open through the next turn.
   cctag records the end of each open rollout before sending and binds the
@@ -240,8 +204,7 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
 - **Starting the core.** Any `hc` command starts a stopped core, and a core
   passes the environment of whoever started it to every terminal. cctag
   therefore connects to the core's socket first and runs nothing when no core
-  listens. Each command uses that same socket through `HC_SOCKET`. cctag drops
-  `HC_TERMINAL_ID` / `HC_SCOPE` so a Spoke running inside
+  listens, and it drops `HC_TERMINAL_ID` / `HC_SCOPE` so a Spoke running inside
   an hc terminal does not get its messages wrapped in `<hc from=…>`.
 
 ## 4. From `@cctag connect` to an actual conversation
@@ -358,11 +321,9 @@ command; Codex CLI on Herdr uses its separate model and reasoning-level picker, 
 in [usage.md](usage.md).
 
 The Claude driver sends the slash command through the backend's `submit`.
-On Orca and herdr-core, each poll checks for a confirmation menu. The driver
-reads the command output from the pane. On legacy herdr and herdr-core, it
-requires the same foreground process and a new command echo with a matching
-model result before relaying the output to Slack. On legacy herdr, answer
-any confirmation at the terminal.
+On each poll it checks for a confirmation menu before deciding from
+`idle` or `done` that the command has settled. It reads the command output
+from the pane and trims the footer before relaying the result to Slack.
 
 On herdr-core, the driver reads the full visible screen without scrollback.
 When it recognizes Claude's `Switch model?` confirmation, cctag compares
@@ -498,10 +459,10 @@ The path→attachment conversion is asynchronous and the Enter is absorbed while
 it runs. A prompt with only non-image paths submits immediately, so this is
 specific to images (measured: 500ms–1000ms to convert a 2.8MB PNG).
 
-Claude Code submissions can restore an earlier draft as soon as Enter lands.
-A delayed retry could submit the restored draft. Legacy herdr refuses Slack
-messages with images before writing to Claude Code and asks the user to send
-the images at the terminal or resend the Slack message without them.
+The existing "resend Enter if nothing was submitted" safety net (`0d4c830` /
+`624389c`) waited once and retried once, so it's now a bounded loop of
+`SUBMIT_RETRIES_WITH_IMAGES` attempts. An Enter into an empty box is a harmless
+no-op, which is why erring toward over-retrying is the safe direction.
 
 ### Outbound: two routes
 

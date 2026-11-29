@@ -32,7 +32,6 @@ import {
   WriteOutcomeUnknown,
 } from "./types.js";
 import { stripSidePane } from "./side-pane.js";
-import { classifyComposerProbe, composerProbeKey } from "./composer-probe.js";
 import { backendForTarget } from "./target.js";
 
 const ORCA_TIMEOUT_MS = 5_000;
@@ -883,7 +882,7 @@ export class OrcaBackend implements Terminals {
           draftMismatchReason: SubmitRefused["reason"];
         } = { notIdleReason: failureReason, draftMismatchReason: failureReason },
       ): Promise<{ kind: "suggestion" | "typed"; snapshot: ScreenSnapshot }> => {
-        const probe = composerProbeKey(draft);
+        const probe = draft === "x" ? "y" : "x";
         await writeKey(probe, draft, {
           ...firstWriteReasons,
           beforeWrite: () => {
@@ -894,13 +893,12 @@ export class OrcaBackend implements Terminals {
           },
         });
 
-        const classify = (value: string | null) => classifyComposerProbe(draft, draft.length, probe, value);
-        const observed = await readStableDraft((value) => classify(value) !== null);
+        const observed = await readStableDraft((value) => value === probe || value === `${draft}${probe}`);
         if (!observed) {
           throw refuse(failureReason, "The one-character composer probe could not be verified.");
         }
 
-        if (classify(observed.draft) === "suggestion") {
+        if (observed.draft === probe) {
           await writeKey("\u007f", probe, {
             notIdleReason: failureReason,
             draftMismatchReason: failureReason,

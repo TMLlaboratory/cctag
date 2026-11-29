@@ -53,12 +53,9 @@ buttons and thread replies cannot answer them.
 Attach a file (or paste an image) to an `@cctag` message. cctag downloads it
 to `~/.cctag/inbox/` and appends its local path to the prompt. Claude Code
 turns an image path into a real image attachment — what the TUI shows as
-`[Image #1]` — so the model sees the screenshot. Other agents receive the
-path and can read the image if their tools support it. An `@cctag` mention
-with an image and no prompt text can start a turn. Legacy herdr refuses
-image-bearing messages to Claude Code. On herdr-core, Claude Code accepts
-them only when cctag verifies that the composer is empty or contains only
-a suggestion.
+`[Image #1]` — so the model sees the screenshot. Other agents receive the path;
+whether they can read an image depends on their own tools. A message that's
+nothing but an image still starts a turn and supplies its path.
 
 The path is deliberate, not incidental: base64 pasted into the prompt as text
 would cost roughly 50x the tokens (measured: a 2.8MB PNG is ~3.6k tokens
@@ -118,8 +115,7 @@ rather than starting a conversational turn — mechanics differ by agent:
   output (e.g. "Set model to Opus and saved as your default for new
   sessions"), read straight off the terminal screen. If switching models
   mid-conversation triggers a confirmation menu ("Switch model? Yes/No"),
-  answer it at the terminal on legacy herdr. Orca attempts to confirm it
-  automatically. On herdr-core, cctag can confirm it once
+  cctag attempts to confirm it automatically. On herdr-core, it can do so once
   after reading the complete visible screen and verifying that the same
   confirmation is still present in the same Claude session. If cctag cannot
   verify the confirmation, answer it in the terminal.
