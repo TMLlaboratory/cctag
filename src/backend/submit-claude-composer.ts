@@ -49,6 +49,8 @@ export async function submitClaudeComposer(text: string, ctx: SubmitContext, ops
   for (;;) {
     const view = await read();
     if (view.stashed && sendable(view)) break;
+    // Text beside the stash marker is input typed after Ctrl+S; it must not ride along once it clears.
+    if (view.stashed) throw refuse("stash-unverified");
     if (Date.now() >= deadline) throw refuse("stash-unverified");
     await delay(35);
   }

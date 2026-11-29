@@ -629,8 +629,8 @@ test("core refuses a partial paint, an unreadable composer, an existing stash or
 });
 
 test("a stash that does not show, or shows beside a draft, refuses after one Ctrl+S", async () => {
-  for (const after of [DRAFT, PAINTS.competing!]) {
-    await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, after] }, async (backend, fake) => {
+  for (const after of [[DRAFT], [PAINTS.competing!, STASHED]]) {
+    await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, ...after] }, async (backend, fake) => {
       await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
         (error) => error instanceof SubmitRefused && error.reason === "stash-unverified" && error.composer.stash === "uncertain");
       assert.deepEqual(writes(fake), [["keys", "--json", "--", "t1", "ctrl+s"]]);
