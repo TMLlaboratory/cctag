@@ -13,6 +13,9 @@ const japaneseSuggestion: { cols: number; rows: number; frame: string } = JSON.p
   readFileSync(new URL("./__fixtures__/hc-alternate-japanese-suggestion.ansi.json", import.meta.url), "utf8"),
 );
 const suggestionText = "それでお願い、A4横1ページで作って";
+const fullscreen: { cols: number; rows: number; paints: Record<string, string> } = JSON.parse(
+  readFileSync(new URL("./__fixtures__/hc-fullscreen-composer.ansi.json", import.meta.url), "utf8"),
+);
 
 for (const [backend, parse, width] of [
   ["hc", parseClaudeHcComposer, 200],
@@ -26,14 +29,11 @@ for (const [backend, parse, width] of [
     assert.match(captures["mode-auto"], /shift\+tab to cycle/iu);
     for (const mode of ["mode-default", "mode-auto"] as const) {
       const parsed = parse(captures[mode], width);
-      assert.ok(parsed, mode);
-      assert.equal(parsed.draft, "");
-      assert.equal(parsed.caret, 0);
-      assert.equal(parsed.idle, true);
+      assert.deepEqual(parsed, { content: "empty", stashed: false, idle: true }, mode);
     }
   });
 
-  test(`${backend} recognizes a named upper rule and keeps the name in the frame`, () => {
+  test(`${backend} recognizes a named upper rule`, () => {
     const rows = namedCapture.inverseFrame.split("\r\n");
     const prompt = rows.findIndex((row) => row.startsWith("❯\u00a0"));
     assert.ok(prompt > 0);
@@ -41,9 +41,7 @@ for (const [backend, parse, width] of [
     const paint = rows.join("\r\n");
     const parsed = parseNamed(paint);
     assert.ok(parsed?.idle);
-    const renamed = parseNamed(paint.replace("test-name", "next-name"));
-    assert.ok(renamed?.idle);
-    assert.notEqual(parsed.frame, renamed.frame);
+    assert.ok(parseNamed(paint.replace("test-name", "next-name"))?.idle);
     assert.equal(parseNamed(paint.replace("test-name", "short")), null);
     assert.ok(parseNamed(paint.replace("test-name", "テスト名a"))?.idle);
 
@@ -77,43 +75,40 @@ test("hc still refuses the captured inline native caret", () => {
 
 test("hc reads the native caret in the captured named alternate screen", () => {
   const { frame, cols, rows } = alternateCapture;
-  const parsed = parseClaudeHcComposer(frame, cols, rows);
-  assert.ok(parsed?.nativeCaret && parsed.idle);
-  assert.equal(parsed.draft, "");
-  assert.equal(parsed.caret, 0);
-  assert.match(parsed.frame, / test-name ─/u);
+  assert.deepEqual(parseClaudeHcComposer(frame, cols, rows), { content: "empty", stashed: false, idle: true });
   assert.match(frame, /Update available/u);
 });
 
-test("hc reads the captured Japanese suggestion at its native caret", () => {
+test("hc tells a faint suggestion from typed text by styling alone", () => {
   const { frame, cols, rows } = japaneseSuggestion;
-  const parsed = parseClaudeHcComposer(frame, cols, rows);
-  assert.ok(parsed?.nativeCaret && parsed.idle && parsed.nativeProbeFits);
-  assert.equal(parsed.draft, suggestionText);
-  assert.equal(parsed.caret, 0);
-  assert.equal(parsed.rawRow, `❯\u00a0\x1b[0m\x1b[2m${suggestionText}\x1b[0m`);
+  assert.equal(parseClaudeHcComposer(frame, cols, rows)?.content, "suggestion");
+  assert.equal(parseClaudeHcComposer(frame.replace("\x1b[2m", ""), cols, rows)?.content, "draft");
+  // Faint text away from the caret's start could follow a hidden typed space.
+  assert.equal(parseClaudeHcComposer(frame.replace("\x1b[65;3H", "\x1b[65;5H"), cols, rows)?.content, "ambiguous");
+  for (const draft of ["🚀", "か\u3099", "ｶﾞ", "ー・！Ａｱ｡￥"]) {
+    assert.equal(parseClaudeHcComposer(frame.replace(`\x1b[2m${suggestionText}`, draft), cols, rows)?.content, "draft", draft);
+  }
 });
 
-test("hc maps fullwidth symbols, katakana and halfwidth kana to native caret columns", () => {
-  const { frame, cols, rows } = japaneseSuggestion;
-  const draft = "ー・！Ａｱ｡￥";
-  const paint = frame.replace(suggestionText, draft);
-  const atColumn = (column: number) => parseClaudeHcComposer(
-    paint.replace("\x1b[65;3H", `\x1b[65;${column}H`), cols, rows,
-  );
-  for (const [caret, column] of [3, 5, 7, 9, 11, 12, 13, 15].entries()) {
-    const parsed = atColumn(column);
-    assert.equal(parsed?.draft, draft);
-    assert.equal(parsed.caret, caret);
-  }
-  for (const column of [4, 6, 8, 10, 14]) assert.equal(atColumn(column), null);
+test("hc classifies the captured fullscreen composers", () => {
+  const { cols, rows, paints } = fullscreen;
+  const read = (name: string) => parseClaudeHcComposer(paints[name]!, cols, rows);
+  assert.deepEqual(read("empty"), { content: "empty", stashed: false, idle: true });
+  assert.deepEqual(read("suggestion"), { content: "suggestion", stashed: false, idle: true });
+  assert.deepEqual(read("placeholder"), { content: "suggestion", stashed: false, idle: true });
+  assert.deepEqual(read("typed"), { content: "draft", stashed: false, idle: true });
+  assert.deepEqual(read("typed-start"), { content: "draft", stashed: false, idle: true });
+  assert.deepEqual(read("stashed"), { content: "empty", stashed: true, idle: true });
+  assert.deepEqual(read("stashed-placeholder"), { content: "suggestion", stashed: true, idle: true });
 });
 
-test("hc refuses emoji and combining sequences in the native composer", () => {
-  const { frame, cols, rows } = japaneseSuggestion;
-  for (const draft of ["🚀", "か\u3099", "は\u309a", "ﾞ", "ﾟ", "ｶﾞ", "ﾊﾟ"]) {
-    assert.equal(parseClaudeHcComposer(frame.replace(suggestionText, draft), cols, rows), null, draft);
-  }
+test("hc classifies the captured classic composers, where the caret cell hides its letter's style", () => {
+  const paints = JSON.parse(readFileSync(new URL("./__fixtures__/hc-composer.ansi.json", import.meta.url), "utf8")) as Record<string, string>;
+  const read = (paint: string) => parseClaudeHcComposer(paint, 200)?.content;
+  assert.equal(read(paints["suggestion"]!), "suggestion");
+  assert.equal(read(paints["caret-middle"]!), "draft");
+  assert.equal(read(paints["space"]!), "empty");
+  assert.equal(read(paints["review-empty"]!.replace("\x1b[7m \x1b[0m", "\x1b[7mO\x1b[0m")), "ambiguous");
 });
 
 test("hc refuses incomplete or ambiguous alternate screen cursor evidence", () => {
@@ -121,7 +116,6 @@ test("hc refuses incomplete or ambiguous alternate screen cursor evidence", () =
   assert.equal(parseClaudeHcComposer(frame, cols, rows + 1), null);
   for (const paint of [
     frame.replace("\x1b[?1049h\x1b[!p", "\x1b[?1049h\x1b[!p\x1b[?25l"),
-    frame.replace("\x1b[65;3H", "\x1b[65;4H"),
     frame.replace("\x1b[65;3H", "\x1b[66;3H"),
     frame.replace("❯\u00a0", "❯\u00a0\x1b[4mselected"),
     frame.replace("❯\u00a0", "\x1b[2J❯\u00a0"),

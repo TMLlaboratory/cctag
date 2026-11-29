@@ -31,17 +31,13 @@ const PAINTS = JSON.parse(readFileSync(new URL("hc-composer.ansi.json", FIXTURES
 const NATIVE_PAINT = JSON.parse(readFileSync(new URL("hc-alternate-native-composer.ansi.json", FIXTURES), "utf8")) as {
   frame: string; cols: number; rows: number;
 };
+const FULLSCREEN = JSON.parse(readFileSync(new URL("hc-fullscreen-composer.ansi.json", FIXTURES), "utf8")) as {
+  cols: number; rows: number; paints: Record<string, string>;
+};
 const EMPTY = PAINTS["review-empty"]!;
-const EMPTY_PROBE = PAINTS["review-empty-probed"]!;
-const EMPTY_SEND = [EMPTY, EMPTY, EMPTY_PROBE, EMPTY_PROBE, EMPTY, EMPTY];
+const DRAFT = PAINTS["caret-middle"]!;
 const STASHED = PAINTS["review-stashed"]!;
-const STASH_PROBE = PAINTS["review-stashed-probed"]!;
-const STASH_SEND = [STASHED, STASH_PROBE, STASH_PROBE, STASHED, STASHED];
 const SUBMIT_TERMINAL = { address: "t1", agent: "claude-code", status: "idle", pid: 101 };
-const EMPTY_PROBE_KEYS = [
-  ["keys", "--json", "--", "t1", "right", "x"],
-  ["keys", "--json", "--", "t1", "backspace"],
-];
 
 interface FakeTerminal {
   address: string;
@@ -167,7 +163,7 @@ if (args[0] === "ls") {
               const terminal = terminals.find((t) => t.address === request.params.terminal);
               assert.ok(terminal);
               const index = observation++;
-              const paint = options.paints ? options.paints[Math.min(index, options.paints.length - 1)]! : EMPTY_SEND[index % EMPTY_SEND.length]!;
+              const paint = options.paints ? options.paints[Math.min(index, options.paints.length - 1)]! : EMPTY;
               const frame = (channel: number, value: string) => {
                 const payload = Buffer.from(value);
                 const header = Buffer.alloc(9);
@@ -497,9 +493,10 @@ test("a message that starts with a hyphen is sent as text, not read as a flag", 
 
 test("submit cancelled during the send socket probe never starts the CLI", async (t) => {
   for (const stashed of [false, true]) await t.test(stashed ? "after a stash" : "empty composer", async (t) => {
-    const paints = stashed ? [...STASH_PAINTS, ...STASH_SEND] : EMPTY_SEND;
-    const keys = stashed ? [["x"], ["backspace"], ["ctrl+s"], ["right", "x"], ["backspace"]] : EMPTY_PROBE_KEYS.map((args) => args.slice(4));
+    const paints = stashed ? [DRAFT, STASHED] : [EMPTY];
+    const keys = stashed ? [["ctrl+s"]] : [];
     await withCore([SUBMIT_TERMINAL], { paints }, async (backend, fake) => {
+      // Each read opens the observer and probes the socket for hc get; each key and the send probe once.
       const sendProbe = paints.length * 2 + keys.length + 1;
       let probes = 0;
       let cancelled = false;
@@ -523,19 +520,19 @@ test("submit cancelled during the send socket probe never starts the CLI", async
   });
 });
 
-test("cancelling during the first composer key's socket probe leaves the composer untouched", async (t) => {
-  await withCore([SUBMIT_TERMINAL], {}, async (backend, fake) => {
+test("cancelling during the Ctrl+S socket probe leaves the composer untouched", async (t) => {
+  await withCore([SUBMIT_TERMINAL], { paints: [DRAFT] }, async (backend, fake) => {
     let probes = 0;
     let cancelled = false;
     const connect = Socket.prototype.connect;
     const mock = t.mock.method(Socket.prototype, "connect", function (this: Socket, ...args: unknown[]) {
-      // Two screen reads, each followed by a get, precede the first key's socket probe.
-      if (++probes === 5) this.prependOnceListener("connect", () => { cancelled = true; });
+      // One screen read and its get precede the key's socket probe.
+      if (++probes === 3) this.prependOnceListener("connect", () => { cancelled = true; });
       return Reflect.apply(connect, this, args);
     });
     try {
       await assert.rejects(backend.submit(ref("t1"), "cancel this", { ...CTX, cancelled: () => cancelled }),
-        (error: unknown) => error instanceof SubmitRefused && error.reason === "cancelled" && error.composer.probe === null);
+        (error: unknown) => error instanceof SubmitRefused && error.reason === "cancelled" && error.composer.stash === "untouched");
     } finally {
       mock.mock.restore();
     }
@@ -561,161 +558,67 @@ test("submit turns hc's refusal of a blocked terminal into a gate refusal, and o
   });
 });
 
-const STASH_PAINTS = [
-  PAINTS["caret-middle"]!, PAINTS["caret-middle"]!, PAINTS["mid-probe"]!, PAINTS["mid-probe"]!,
-  PAINTS["caret-middle"]!, PAINTS["caret-middle"]!, STASHED,
-];
-
-test("core replaces a restored suggestion only if its style still matches before send", async () => {
-  const initial = PAINTS.suggestion!;
-  const probe = PAINTS["suggestion-x"]!;
-  const reversed = PAINTS["suggestion-backspace"]!;
-  const withoutDim = reversed.replace("\x1b[2mnce fixed", "nce fixed");
-  assert.notEqual(withoutDim, reversed);
-  for (const final of [reversed, withoutDim]) {
-    await withCore([SUBMIT_TERMINAL], {
-      paints: [initial, initial, probe, probe, reversed, final],
-    }, async (backend, fake) => {
-      const submit = backend.submit(await submitRef(backend), "go", CTX);
-      const keys = [["keys", "--json", "--", "t1", "x"], ["keys", "--json", "--", "t1", "backspace"]];
-      if (final === reversed) {
-        assert.deepEqual(await submit, { status: "started", draftStashed: false });
-        assert.deepEqual(writes(fake), [...keys, ["send", "--json", "--", "t1", "go"]]);
-      } else {
-        await assert.rejects(submit, (error) => error instanceof SubmitRefused && error.reason === "draft");
-        assert.deepEqual(writes(fake), keys);
-      }
-    });
-  }
-});
-
-test("core sends a slash command or an image prompt from a verified suggestion", async () => {
-  const suggestion = PAINTS.suggestion!;
-  const probed = PAINTS["suggestion-x"]!;
-  const restored = PAINTS["suggestion-backspace"]!;
-  for (const [text, hasImages] of [["/model haiku", false], ["go", true]] as const) {
-    await withCore([SUBMIT_TERMINAL], {
-      paints: [suggestion, suggestion, probed, probed, restored, restored],
-    }, async (backend, fake) => {
-      assert.deepEqual(await backend.submit(await submitRef(backend), text, { ...CTX, hasImages }),
-        { status: "started", draftStashed: false });
-      assert.deepEqual(writes(fake).map((args) => args.slice(4)), [["x"], ["backspace"], [text]]);
-    });
-  }
-});
-
-test("core rechecks a middle caret, stashes and sends once without claiming exact restoration", async () => {
-  const preStash = STASH_PAINTS.slice(0, -1);
-  await withCore([SUBMIT_TERMINAL], {
-    paints: [...preStash, PAINTS["caret-middle"]!, STASHED, ...STASH_SEND, PAINTS["review-trailing"]!],
-  }, async (backend, fake) => {
-    assert.deepEqual(await backend.submit(await submitRef(backend), "go", CTX), {
-      status: "started", draftStashed: true,
-    });
-    assert.deepEqual(writes(fake), [
-      ["keys", "--json", "--", "t1", "x"],
-      ["keys", "--json", "--", "t1", "backspace"],
-      ["keys", "--json", "--", "t1", "ctrl+s"],
-      ["keys", "--json", "--", "t1", "right", "x"],
-      ["keys", "--json", "--", "t1", "backspace"],
-      ["send", "--json", "--", "t1", "go"],
-    ]);
-  });
-});
-
-test("core refuses an intervening draft or changed foreground instance before send", async () => {
-  for (const [competing, changedAt, reason] of [
-    [PAINTS.competing!, undefined, "stash-unverified"],
-    [PAINTS.stashed!, 8, "agent-changed"],
+test("core sends over an empty composer, a placeholder or a suggestion without any key", async () => {
+  for (const [paints, size] of [
+    [[EMPTY], undefined],
+    [[PAINTS.suggestion!], undefined],
+    [[FULLSCREEN.paints.empty!], FULLSCREEN],
+    [[FULLSCREEN.paints.placeholder!], FULLSCREEN],
+    [[FULLSCREEN.paints.suggestion!], FULLSCREEN],
+    [[NATIVE_PAINT.frame], NATIVE_PAINT],
   ] as const) {
-    await withCore([SUBMIT_TERMINAL], { paints: [...STASH_PAINTS, competing], changedAt }, async (backend, fake) => {
-      await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
-        (error) => error instanceof SubmitRefused && error.reason === reason && error.composer.stash === "stashed");
-      assert.deepEqual(writes(fake).map((args) => args.at(-1)), ["x", "backspace", "ctrl+s"]);
+    await withCore([SUBMIT_TERMINAL], { paints: [...paints], size: size && { cols: size.cols, rows: size.rows } }, async (backend, fake) => {
+      assert.deepEqual(await backend.submit(await submitRef(backend), "go", { ...CTX, hasImages: true }),
+        { status: "started", draftStashed: false });
+      assert.deepEqual(writes(fake), [["send", "--json", "--", "t1", "go"]]);
     });
   }
 });
 
-test("a caret-zero competing draft on the first post-stash read receives no further key", async () => {
-  await withCore([SUBMIT_TERMINAL], { paints: [...STASH_PAINTS.slice(0, -1), PAINTS["review-first-competing"]!] }, async (backend, fake) => {
-    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
-      (error) => error instanceof SubmitRefused && error.reason === "stash-unverified" && error.composer.stash === "stashed");
-    assert.deepEqual(writes(fake).map((args) => args.at(-1)), ["x", "backspace", "ctrl+s"]);
-  });
-});
-
-test("the original draft text with a stash marker refuses before a later empty paint", async () => {
-  const sameText = PAINTS["review-first-competing"]!.replace("z\x1b[0m", "d\x1b[0mraft");
-  await withCore([SUBMIT_TERMINAL], {
-    paints: [...STASH_PAINTS.slice(0, -1), sameText, STASHED, ...STASH_SEND],
-  }, async (backend, fake) => {
-    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
-      (error) => error instanceof SubmitRefused && error.reason === "stash-unverified" && error.composer.stash === "stashed");
-    assert.deepEqual(writes(fake).map((args) => args.slice(4)), [["x"], ["backspace"], ["ctrl+s"]]);
-  });
-});
-
-test("core refuses a trailing space exposed by the final probe and reverses its keys", async () => {
-  const hidden = PAINTS["review-stashed-hidden-probed"]!;
-  await withCore([SUBMIT_TERMINAL], { paints: [...STASH_PAINTS, STASHED, hidden, hidden, STASHED] }, async (backend, fake) => {
-    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
-      (error) => error instanceof SubmitRefused && error.reason === "stash-unverified" && error.composer.probe === null);
-    assert.deepEqual(writes(fake).map((args) => args.slice(4)), [
-      ["x"], ["backspace"], ["ctrl+s"], ["right", "x"], ["backspace", "left"],
-    ]);
-  });
-});
-
-test("core reverses a native draft's hidden trailing-space probe before stashing", async () => {
-  const { frame, cols, rows } = NATIVE_PAINT;
-  const paint = (draft: string, caret: number) => frame
-    .replace("❯\u00a0", "❯\u00a0" + draft).replace("\x1b[65;3H", "\x1b[65;" + (caret + 3) + "H");
-  const middle = paint("abc", 1);
-  const inserted = paint("axbc", 2);
-  const end = paint("abc", 3);
-  const hidden = paint("abc x", 5);
-  await withCore([SUBMIT_TERMINAL], {
-    size: { cols, rows },
-    paints: [middle, middle, inserted, inserted, middle, middle, end, end, hidden, hidden, end, end, middle],
-  }, async (backend, fake) => {
-    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
-      (error) => error instanceof SubmitRefused && error.reason === "draft" &&
-        error.composer.probe === null && error.composer.stash === "untouched");
-    assert.deepEqual(writes(fake).map((args) => args.slice(4)), [
-      ["x"], ["backspace"], ["right", "right"], ["right", "x"], ["backspace", "left"], ["left", "left"],
-    ]);
-  });
-});
-
-for (const [limit, hidden] of [["first probe", ""], ["hidden trailing space", " "]] as const) {
-  test(`core leaves a native draft at the ${limit} width limit untouched`, async () => {
-    const { frame, cols, rows } = NATIVE_PAINT;
-    const paint = (draft: string) => frame.replace("❯\u00a0", "❯\u00a0" + draft)
-      .replace("\x1b[65;3H", "\x1b[65;" + (draft.length + 3) + "H");
-    const draft = "a".repeat(cols - 4 - hidden.length);
-    const initial = paint(draft);
-    const start = parseClaudeHcComposer(initial, cols, rows);
-    assert.equal(start?.draft, draft);
-    assert.equal(start?.caret, draft.length);
-    const probed = paint(draft + "x");
-    const nearEdge = paint(draft + hidden + "x");
-    await withCore([SUBMIT_TERMINAL], {
-      size: { cols, rows },
-      paints: [initial, initial, probed, probed, initial, initial, nearEdge],
-    }, async (backend, fake) => {
-      const result = await backend.submit(await submitRef(backend), "go", CTX).catch((error: unknown) => error);
-      assert.deepEqual(writes(fake), []);
-      assert.ok(result instanceof SubmitRefused && result.reason === "draft");
-      assert.deepEqual(result.composer, { probe: null, stash: "untouched", submitUncertain: false });
+test("core stashes a typed draft with one Ctrl+S and sends once the stash shows", async () => {
+  for (const [paints, size] of [
+    [[DRAFT, DRAFT, STASHED], undefined],
+    [[FULLSCREEN.paints.typed!, FULLSCREEN.paints.stashed!], FULLSCREEN],
+    [[FULLSCREEN.paints["typed-start"]!, FULLSCREEN.paints["stashed-placeholder"]!], FULLSCREEN],
+  ] as const) {
+    await withCore([SUBMIT_TERMINAL], { paints: [...paints], size: size && { cols: size.cols, rows: size.rows } }, async (backend, fake) => {
+      assert.deepEqual(await backend.submit(await submitRef(backend), "go", CTX), { status: "started", draftStashed: true });
+      assert.deepEqual(writes(fake), [["keys", "--json", "--", "t1", "ctrl+s"], ["send", "--json", "--", "t1", "go"]]);
     });
-  });
-}
+  }
+});
 
-test("core refuses a partial paint, whitespace-only draft or existing stash without input", async () => {
+test("core types nothing but a single Ctrl+S into any captured composer", async () => {
+  const captured = [
+    ...Object.values(PAINTS).map((paint) => ({ paint, size: undefined })),
+    ...Object.values(FULLSCREEN.paints).map((paint) => ({ paint, size: { cols: FULLSCREEN.cols, rows: FULLSCREEN.rows } })),
+  ];
+  for (const { paint, size } of captured) {
+    await withCore([SUBMIT_TERMINAL], { paints: [paint, paint], size }, async (backend, fake) => {
+      await backend.submit(await submitRef(backend), "go", CTX).catch(() => undefined);
+      const keys = writes(fake).filter((args) => args[0] === "keys");
+      assert.ok(keys.length <= 1);
+      for (const args of keys) assert.deepEqual(args.slice(4), ["ctrl+s"]);
+    });
+  }
+});
+
+test("core refuses a typed draft with no key when the message is a slash command or carries images", async () => {
+  for (const [text, hasImages] of [["/model haiku", false], ["go", true]] as const) {
+    await withCore([SUBMIT_TERMINAL], { paints: [DRAFT] }, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), text, { ...CTX, hasImages }),
+        (error) => error instanceof SubmitRefused && error.reason === "draft" && error.composer.stash === "untouched");
+      assert.deepEqual(writes(fake), []);
+    });
+  }
+});
+
+test("core refuses a partial paint, an unreadable composer, an existing stash or an ambiguous letter without input", async () => {
   for (const [paint, reason, message] of [
     [PAINTS.empty!.slice(0, -8), "incomplete-screen", /no complete paint/],
-    [PAINTS.space!, "incomplete-screen", /no composer in a \d+-byte paint/],
+    [PAINTS["slash-dropdown"]!, "incomplete-screen", /no composer in a \d+-byte paint/],
     [PAINTS.stashed!, "existing-stash", /existing-stash/],
+    [EMPTY.replace("\x1b[7m \x1b[0m", "\x1b[7mO\x1b[0m"), "probe-unverified", /probe-unverified/],
   ] as const) {
     await withCore([SUBMIT_TERMINAL], { paints: [paint] }, async (backend, fake) => {
       await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
@@ -725,32 +628,33 @@ test("core refuses a partial paint, whitespace-only draft or existing stash with
   }
 });
 
-test("core reverses the probe and refuses a slash command or image prompt with a typed draft", async () => {
-  for (const [text, hasImages] of [["/model haiku", false], ["go", true]] as const) {
-    await withCore([SUBMIT_TERMINAL], { paints: STASH_PAINTS.slice(0, 5) }, async (backend, fake) => {
-      await assert.rejects(backend.submit(await submitRef(backend), text, { ...CTX, hasImages }),
-        (error) => error instanceof SubmitRefused && error.reason === "draft" && error.composer.probe === null);
-      assert.deepEqual(writes(fake).map((args) => args.slice(4)), [["x"], ["backspace"]]);
+test("a stash that does not show, or shows beside a draft, refuses after one Ctrl+S", async () => {
+  for (const after of [DRAFT, PAINTS.competing!]) {
+    await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, after] }, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+        (error) => error instanceof SubmitRefused && error.reason === "stash-unverified" && error.composer.stash === "uncertain");
+      assert.deepEqual(writes(fake), [["keys", "--json", "--", "t1", "ctrl+s"]]);
     });
   }
 });
 
-test("core preserves accepted and unknown delivery outcomes independently of restoration", async () => {
-  await withCore([SUBMIT_TERMINAL], {
-    paints: [...STASH_PAINTS, ...STASH_SEND], send: { started: false },
-  }, async (backend, fake) => {
-    assert.deepEqual(await backend.submit(await submitRef(backend), "go", CTX), {
-      status: "accepted", draftStashed: true,
-    });
-    assert.deepEqual(writes(fake).map((args) => args.at(-1)), ["x", "backspace", "ctrl+s", "x", "backspace", "go"]);
+test("a Claude Code replaced after the Ctrl+S receives no send", async () => {
+  await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, STASHED], changedAt: 2 }, async (backend, fake) => {
+    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+      (error) => error instanceof SubmitRefused && error.reason === "agent-changed");
+    assert.deepEqual(writes(fake), [["keys", "--json", "--", "t1", "ctrl+s"]]);
+  });
+});
+
+test("core preserves accepted and unknown delivery outcomes after a stash", async () => {
+  await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, STASHED], send: { started: false } }, async (backend) => {
+    assert.deepEqual(await backend.submit(await submitRef(backend), "go", CTX), { status: "accepted", draftStashed: true });
   });
   await withCore([SUBMIT_TERMINAL], {
-    paints: [...STASH_PAINTS, ...STASH_SEND, PAINTS["review-trailing"]!],
-    send: { error: { kind: "unavailable", message: "transport lost" } },
-  }, async (backend, fake) => {
+    paints: [DRAFT, STASHED], send: { error: { kind: "unavailable", message: "transport lost" } },
+  }, async (backend) => {
     await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
       (error) => error instanceof WriteOutcomeUnknown && error.composer.submitUncertain === true && error.composer.stash === "stashed");
-    assert.deepEqual(writes(fake).map((args) => args.at(-1)), ["x", "backspace", "ctrl+s", "x", "backspace", "go"]);
   });
 });
 
@@ -925,7 +829,6 @@ test("the Claude model command confirms the captured switch menu once even if it
     const result = await claudeDriver.runModelCommand!(terminals, agent, "sonnet");
     assert.equal(result.reply, "```\nSet model to Sonnet 5.5\n```");
     assert.deepEqual(writes(fake), [
-      ...EMPTY_PROBE_KEYS,
       ["send", "--json", "--", "t1", "/model sonnet"],
       ["keys", "--json", "--", "t1", "1"],
     ]);
@@ -954,7 +857,7 @@ test("the Claude model command leaves unverified screens to the terminal", async
         assert.ok(agent);
         const result = await claudeDriver.runModelCommand!(backend, agent, "sonnet");
         assert.match(result.reply, /ターミナルで回答/);
-        assert.deepEqual(writes(fake), [...EMPTY_PROBE_KEYS, ["send", "--json", "--", "t1", "/model sonnet"]]);
+        assert.deepEqual(writes(fake), [["send", "--json", "--", "t1", "/model sonnet"]]);
       });
     });
   }

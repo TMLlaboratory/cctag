@@ -1126,7 +1126,7 @@ test("disconnect cancels the guarded Slack model command during a delayed initia
         async read() {
           start();
           await pending;
-          return { draft: "", caret: 0, stashed: false, idle: true, frame: "composer", rawRow: "" };
+          return { content: "empty", stashed: false, idle: true };
         },
         async key() { assert.fail("the disconnected command must not send keys"); },
         async send() { assert.fail("the disconnected command must not submit"); },

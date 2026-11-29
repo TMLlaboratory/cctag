@@ -62,3 +62,18 @@ legacy shell startup rows are omitted.
   inactive screen and preceding content were blanked, footer text was
   replaced in place, and the session name, window title and status metadata
   were sanitized.
+- `hc-fullscreen-composer.ansi.json` contains read-only `observeHcScreen`
+  paints from a scratch, logged-in Claude Code 2.1.332 session with
+  `"tui": "fullscreen"` on hc 0.1.22, 200 columns by 120 rows, captured on
+  2026-11-29. It holds an empty composer, the first-run `Try "…"`
+  placeholder, a live prompt suggestion, a typed draft with the caret at its
+  end and at its start, and the stash banner over an empty composer and
+  over the placeholder. The placeholder and the suggestion are drawn faint
+  (SGR 2); typed text carries no attribute. Every row other than the
+  banner, the two rules and the input row was blanked, footer rows were
+  replaced with `  status`, the inactive main screen was dropped, and the
+  window title and the 7501 status message were replaced. The same session
+  showed that Ctrl+S leaves an empty composer unchanged when nothing is
+  stashed and brings a stash back when one exists, and that the fullscreen
+  stash banner was still drawn 60 seconds later until another hint
+  (`ctrl+y to paste deleted text`) took its row.
