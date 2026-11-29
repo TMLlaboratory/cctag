@@ -32,10 +32,12 @@ would have to keep. Pin an exact version if that matters to you.
   attributes Claude Code paints, so it types nothing to find out and sends
   over an empty composer or a suggestion directly. It refuses without a key
   when a stash is already shown, when a draft meets a slash command or
-  images, or when the only character sits under a classic-mode caret.
-- A refused submission is written to the Spoke's log with a timestamp, its
-  reason and the composer state; for herdr-core, an unreadable screen also
-  names the check that failed.
+  images, when the draft spans several rows or holds a pasted block (Slack
+  says the composer holds unsent text), or when the only character sits under
+  a classic-mode caret.
+- A refused submission, including one for `@cctag model`, is written to the
+  Spoke's log with a timestamp, its reason and the composer state; for
+  herdr-core, an unreadable screen also names the check that failed.
 
 ### Fixed
 

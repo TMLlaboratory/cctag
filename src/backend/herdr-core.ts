@@ -470,8 +470,8 @@ export class HcBackend implements Terminals {
       }
       throw new WriteOutcomeUnknown(err, { ...composer, submitUncertain: true });
     }
-    if (typeof result?.started !== "boolean") throw new WriteOutcomeUnknown(undefined, { ...composer, submitUncertain: true });
-    return { status: result.started ? "started" : "accepted", draftStashed: composer.stash === "stashed" };
+    // `started` is whether the agent began a turn; a slash command such as /model never does.
+    return { status: result?.started === true ? "started" : "accepted", draftStashed: composer.stash === "stashed" };
   }
 
   async submit(ref: AgentRef, text: string, ctx: SubmitContext): Promise<SubmitOutcome> {

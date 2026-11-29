@@ -127,14 +127,51 @@ test("hc refuses incomplete or ambiguous alternate screen cursor evidence", () =
   }
 });
 
-test("hc reads the fullscreen stash marker only in its measured position", () => {
+test("hc reads the stash marker above the rules whatever its styling", () => {
   const { frame, cols, rows } = alternateCapture;
   const lines = frame.split("\r\n");
-  const prompt = lines.findIndex((row) => row.startsWith("❯\u00a0"));
+  const prompt = lines.findIndex((row) => row.startsWith("❯ "));
   assert.ok(prompt > 1);
-  const banner = " ".repeat(cols - 16) + "\x1b[0m\x1b[38;2;153;153;153m draft stashed\x1b[0m";
-  lines[prompt - 2] = banner;
-  assert.equal(parseClaudeHcComposer(lines.join("\r\n"), cols, rows)?.stashed, true);
-  lines[prompt - 2] = banner.slice(1);
-  assert.equal(parseClaudeHcComposer(lines.join("\r\n"), cols, rows), null);
+  for (const banner of [
+    " ".repeat(cols - 16) + "\x1b[0m\x1b[38;2;153;153;153m draft stashed\x1b[0m",
+    " ".repeat(cols - 17) + "\x1b[0m\x1b[38;2;153;153;153m draft stashed\x1b[0m",
+    " ".repeat(cols - 30) + "\x1b[0m\x1b[38;2;255;107;128mother hint\x1b[0m\x1b[38;2;153;153;153m · draft stashed\x1b[0m",
+  ]) {
+    lines[prompt - 2] = banner;
+    assert.equal(parseClaudeHcComposer(lines.join("\r\n"), cols, rows)?.stashed, true, banner);
+  }
+  lines[prompt - 2] = "";
+  assert.equal(parseClaudeHcComposer(lines.join("\r\n"), cols, rows)?.stashed, false);
+});
+
+const shapes: { cols: number; rows: number; paints: Record<string, string> } = JSON.parse(
+  readFileSync(new URL("./__fixtures__/hc-composer-shapes.ansi.json", import.meta.url), "utf8"),
+);
+const readShape = (name: string, paint = shapes.paints[name]!) => parseClaudeHcComposer(paint, shapes.cols, shapes.rows);
+
+test("hc sees a captured stash marker in the footer, beside another hint, and over a reversed caret", () => {
+  assert.deepEqual(readShape("classic-stashed-draft"), { content: "draft", stashed: true, idle: true });
+  assert.deepEqual(readShape("fullscreen-ctrl-y"), { content: "suggestion", stashed: true, idle: true });
+  assert.deepEqual(readShape("fullscreen-reverse-caret-stashed"), { content: "empty", stashed: true, idle: true });
+});
+
+test("hc reports captured multi-line and wrapped drafts as unreadable input, not as an unread screen", () => {
+  for (const name of ["classic-multiline", "fullscreen-multiline-end", "fullscreen-multiline-first", "fullscreen-wrapped"]) {
+    assert.equal(readShape(name)?.content, "unreadable", name);
+  }
+  const draft = shapes.paints["classic-stashed-draft"]!;
+  const pasted = draft.replace("❯ def", "❯ [Pasted text #1 +12 lines]");
+  assert.notEqual(pasted, draft);
+  assert.equal(readShape("", pasted)?.content, "unreadable");
+});
+
+test("hc reads a spinner above a Tip row as a running turn", () => {
+  const lines = shapes.paints["classic-stashed-draft"]!.split("\r\n");
+  const prompt = lines.findIndex((row) => row.startsWith("❯ "));
+  // The rows a running turn showed on Claude Code 2.1.330.
+  lines[prompt - 4] = "✶ Moonwalking…";
+  lines[prompt - 3] = "  ⎿  Tip: Try the fullscreen renderer";
+  assert.equal(parseClaudeHcComposer(lines.join("\r\n"), shapes.cols, shapes.rows)?.idle, false);
+  lines[prompt - 4] = "✻ Worked for 3s";
+  assert.equal(parseClaudeHcComposer(lines.join("\r\n"), shapes.cols, shapes.rows)?.idle, true);
 });

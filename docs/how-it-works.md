@@ -200,18 +200,26 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
   sent only once the stash marker shows over a composer with no plain text.
   cctag never presses Ctrl+S a second time: on an empty composer that brings
   the stash back. Claude Code restores the draft after the send, and Slack
-  says the restoration was not checked. Claude Code keeps one stash, so this
-  replaces one made earlier whose marker was not on screen; the fullscreen
-  marker shares its row with other hints, and one such hint
-  (`ctrl+y to paste deleted text`) takes its place.
+  says the restoration was not checked. Claude Code keeps one stash, so a
+  press would replace one made earlier; the marker is therefore read wherever
+  the renderer puts it — in the footer, or right-aligned above the rules after
+  whatever hints share that row (`ctrl+y to paste deleted text`, the
+  logged-out notice) — and in any styling. On Claude Code 2.1.332 it stayed on
+  screen for minutes, through typing and those hints, in both the classic and
+  the fullscreen renderer.
 
   cctag types no key and sends nothing when a stash is already shown (Ctrl+S
   would bring it back), when a typed draft meets a slash command or a message
   with images (a menu or the image conversion could interrupt the send before
-  the draft returns), or when the only character sits under a classic-mode
-  caret, whose reverse video hides whether it is faint. Each refusal is
-  written to the Spoke's log with the reason and, for an unreadable screen,
-  which check failed.
+  the draft returns), when the draft spans several rows or holds a pasted
+  block or image (Ctrl+S has not been checked on those; Slack says the
+  composer holds unsent text), or when the only character sits under a
+  classic-mode caret, whose reverse video hides whether it is faint. Each
+  refusal, including one for `@cctag model`, is written to the Spoke's log
+  with the reason and, for an unreadable screen, which check failed. The
+  screen reading was checked against hc 0.1.22 and Claude Code 2.1.332; an
+  unreadable screen that keeps recurring after an update of either points at
+  a changed format, and Slack says so.
 - **Codex replies.** Pairing follows the terminal across `/new` and resume.
   Codex can keep both the old and new rollouts open through the next turn.
   cctag records the end of each open rollout before sending and binds the

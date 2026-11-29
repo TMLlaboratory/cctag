@@ -37,7 +37,9 @@ export function submitRefusedText(
       message = `⚠️ ${backend} のダイアログが送信を拒否しました。このダイアログは端末で答えてください。`;
       break;
     case "incomplete-screen":
-      message = `⚠️ ${backend} の画面を完全に確認できなかったため、送信しませんでした。`;
+      message = `⚠️ ${backend} の画面を完全に確認できなかったため、送信しませんでした。` + (backend === "herdr-core"
+        ? "続くときは、hc か Claude Code の更新で画面の形式が変わった可能性があります。どの確認で止まったかは Spoke のログに出ています。"
+        : "");
       break;
     case "agent-changed":
       message = `⚠️ ${backend} の接続先エージェントが切り替わったため、送信しませんでした。再度送信してください。`;

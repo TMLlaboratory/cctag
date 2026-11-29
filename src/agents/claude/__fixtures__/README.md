@@ -75,5 +75,26 @@ legacy shell startup rows are omitted.
   window title and the 7501 status message were replaced. The same session
   showed that Ctrl+S leaves an empty composer unchanged when nothing is
   stashed and brings a stash back when one exists, and that the fullscreen
-  stash banner was still drawn 60 seconds later until another hint
-  (`ctrl+y to paste deleted text`) took its row.
+  stash banner was still drawn 60 seconds later.
+- `hc-composer-shapes.ansi.json` contains read-only `observeHcScreen` paints
+  captured on 2026-11-29 from logged-out Claude Code 2.1.332 sessions on hc
+  0.1.22 (200 columns by 120 rows), each started with its own empty
+  `CLAUDE_CONFIG_DIR`: classic renderer by default, fullscreen through
+  `"tui": "fullscreen"` in that directory's settings. It holds a typed draft
+  beside the classic footer marker (`… · draft stashed`), a classic and a
+  fullscreen two-line draft (caret on the last and on the first line), a
+  fullscreen line long enough to wrap, the fullscreen marker joined to
+  `ctrl+y to paste deleted text` over the `Try "…"` placeholder, and a
+  fullscreen composer whose caret is drawn as a reverse cell (right after
+  `/model`) under `Not logged in · run /login · draft stashed`. Rows above the
+  marker row were blanked in place; the inactive main screen of the
+  fullscreen paints was dropped. In the same sessions the marker stayed on
+  screen for minutes, through typing, Ctrl+U and the `ctrl+y` hint, in both
+  renderers.
+- `hc-model-result.screen.json` stores `text`, `complete` and `how` from
+  `hc read <terminal> --json` after `/model haiku` in a logged-out, safe-mode
+  Claude Code 2.1.330 session on hc 0.1.21 (classic renderer). The echoed row
+  is `❯ /model haiku` with a plain space, and the result row follows it. The
+  scratch directory is replaced with `<scratch-workdir>`. The same command
+  path, run against a fullscreen Claude Code 2.1.332 session on 2026-11-29,
+  returned the same `Set model to …` row.

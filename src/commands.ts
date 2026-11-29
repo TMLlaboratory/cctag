@@ -306,6 +306,8 @@ export class CommandHandler {
         } catch (error) {
           const backend = backendForTarget(agent.ref.target);
           if (error instanceof SubmitRefused) {
+            console.error(`[model ${pairing.paneId}] ${new Date().toISOString()} submit refused: ${error.reason} (${error.message}); ` +
+              `probe=${error.composer.probe ?? "none"} stash=${error.composer.stash}`);
             await this.notifier.postReply(
               channel,
               threadTs,

@@ -27,11 +27,15 @@ const CODEX_APPROVAL = JSON.parse(readFileSync(new URL("hc-approval.screen.json"
 const MODEL_SWITCH = JSON.parse(
   readFileSync(new URL("hc-model-switch-confirmation.screen.json", FIXTURES), "utf8"),
 ) as { text: string; capture: { status: string } };
+const MODEL_RESULT = JSON.parse(readFileSync(new URL("hc-model-result.screen.json", FIXTURES), "utf8")) as { text: string };
 const PAINTS = JSON.parse(readFileSync(new URL("hc-composer.ansi.json", FIXTURES), "utf8")) as Record<string, string>;
 const NATIVE_PAINT = JSON.parse(readFileSync(new URL("hc-alternate-native-composer.ansi.json", FIXTURES), "utf8")) as {
   frame: string; cols: number; rows: number;
 };
 const FULLSCREEN = JSON.parse(readFileSync(new URL("hc-fullscreen-composer.ansi.json", FIXTURES), "utf8")) as {
+  cols: number; rows: number; paints: Record<string, string>;
+};
+const SHAPES = JSON.parse(readFileSync(new URL("hc-composer-shapes.ansi.json", FIXTURES), "utf8")) as {
   cols: number; rows: number; paints: Record<string, string>;
 };
 const EMPTY = PAINTS["review-empty"]!;
@@ -592,6 +596,7 @@ test("core types nothing but a single Ctrl+S into any captured composer", async 
   const captured = [
     ...Object.values(PAINTS).map((paint) => ({ paint, size: undefined })),
     ...Object.values(FULLSCREEN.paints).map((paint) => ({ paint, size: { cols: FULLSCREEN.cols, rows: FULLSCREEN.rows } })),
+    ...Object.values(SHAPES.paints).map((paint) => ({ paint, size: { cols: SHAPES.cols, rows: SHAPES.rows } })),
   ];
   for (const { paint, size } of captured) {
     await withCore([SUBMIT_TERMINAL], { paints: [paint, paint], size }, async (backend, fake) => {
@@ -609,6 +614,17 @@ test("core refuses a typed draft with no key when the message is a slash command
       await assert.rejects(backend.submit(await submitRef(backend), text, { ...CTX, hasImages }),
         (error) => error instanceof SubmitRefused && error.reason === "draft" && error.composer.stash === "untouched");
       assert.deepEqual(writes(fake), []);
+    });
+  }
+});
+
+test("core refuses captured multi-line and wrapped drafts as drafts, with no key", async () => {
+  for (const name of ["classic-multiline", "fullscreen-multiline-first", "fullscreen-wrapped"]) {
+    const paint = SHAPES.paints[name]!;
+    await withCore([SUBMIT_TERMINAL], { paints: [paint], size: { cols: SHAPES.cols, rows: SHAPES.rows } }, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+        (error) => error instanceof SubmitRefused && error.reason === (name === "fullscreen-wrapped" ? "draft" : "existing-stash"));
+      assert.deepEqual(writes(fake), [], name);
     });
   }
 });
@@ -842,6 +858,16 @@ test("the Claude model command confirms the captured switch menu once even if it
       ["read", "--json", "--", "t1"],
       ["get", "--json", "--", "t1"],
     ]);
+  });
+});
+
+test("the Claude model command reads the captured result row, typed with a plain space after the prompt", async () => {
+  assert.match(MODEL_RESULT.text, /^❯ \/model haiku$/mu);
+  await withCore([{ ...CLAUDE, status: "done" }], { screens: ["", MODEL_RESULT.text] }, async (backend) => {
+    const agent = await backend.get("hc:t1");
+    assert.ok(agent);
+    const result = await claudeDriver.runModelCommand!(backend, agent, "haiku");
+    assert.equal(result.reply, "```\nSet model to Haiku 5.5 and saved as your default for new sessions\n```");
   });
 });
 

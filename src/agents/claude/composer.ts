@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { cellWidth } from "../../backend/side-pane.js";
 
 /** What the input row holds, judged from its styling alone: no key is typed to find out. */
-export type ComposerContent = "empty" | "suggestion" | "draft" | "ambiguous";
+export type ComposerContent = "empty" | "suggestion" | "draft" | "ambiguous" | "unreadable";
 
 export interface ClaudeComposer {
   content: ComposerContent;
@@ -13,6 +13,7 @@ export interface ClaudeComposer {
 export const COMPOSER_BOTTOM_RULE_RE = /^[─━]+$/u;
 // /rename draws the session name into the upper rule only (Claude Code 2.1.291, #28).
 export const NAMED_COMPOSER_TOP_RULE_RE = /^[─━]+ .+ [─━]+$/u;
+const PROMPT = "❯\u00a0";
 const SGR = /\x1b\[[0-9;]*m/g;
 const ALTERNATE_SCREEN = /\x1b\[\?(?:47|1047|1049)h/u;
 const ALTERNATE_PAINT = /^\x1b\[\?1049h\x1b\[!p(\x1b\[\?25l)?(?:\x1b\[\?(?:1000|1002|1003|1004|1006|2004|2031)h)*\x1b\[3g(?:\x1b\[\d+G\x1bH)*\x1b\[H/u;
@@ -38,20 +39,35 @@ export function parseClaudeHcComposer(ansi: string, cols: number, rows?: number)
 }
 
 function parseFrame(lines: string[], index: number, cols: number, column?: number, visibleNativeCaret = false): ClaudeComposer | null {
-  const row = lines[index];
-  const upper = stripVTControlCharacters(lines[index - 1] ?? "");
-  const lower = stripVTControlCharacters(lines[index + 1] ?? "");
+  // A multi-line or wrapped draft continues on indented rows between the prompt row and the lower rule.
+  const plainRow = (at: number) => stripVTControlCharacters(lines[at] ?? "");
+  const promptRow = (at: number) => lines[at]!.startsWith(PROMPT);
+  let start = index;
+  while (start > 0 && !promptRow(start) && /^ {2}/u.test(plainRow(start))) start--;
+  let end = index;
+  while (end + 1 < lines.length && !COMPOSER_BOTTOM_RULE_RE.test(plainRow(end + 1)) && /^ {2}/u.test(plainRow(end + 1))) end++;
+  const row = lines[start];
+  const upper = plainRow(start - 1);
+  const lower = plainRow(end + 1);
   if (!row || !COMPOSER_BOTTOM_RULE_RE.test(lower) || lower.length !== cols) return null;
   if (upper !== lower && (!NAMED_COMPOSER_TOP_RULE_RE.test(upper) ||
     [...upper].reduce((width, char) => width + cellWidth(char.codePointAt(0)!), 0) !== cols)) return null;
-  const footer = lines.slice(index + 2).map(stripVTControlCharacters).join("\n").trimEnd();
+  const footer = lines.slice(end + 2).map(stripVTControlCharacters).join("\n").trimEnd();
   if (footer.split("\n").some((line) => !/^ {2,}\S/u.test(line)) ||
     /(?:^|\s)❯|esc to (?:close|exit)/iu.test(footer)) return null;
-  if (!row.startsWith("❯\u00a0")) return null;
+  if (!promptRow(start)) return null;
+  const above = stripVTControlCharacters(lines.slice(1, start - 1).join("\n")).trimEnd().split("\n").slice(-3);
+  // While a turn runs, a `⎿  Tip:` row can sit below the spinner row (captured on 2.1.330).
+  const idle = !above.some((line) => /^[·✢✳✶✻✽]\s.*…/u.test(line.trimStart())) && !/esc to (?:interrupt|cancel)/i.test(footer);
+  // The marker is in the footer or right-aligned above the rules, after whatever hints share its row, depending
+  // on the renderer. Missing it lets Ctrl+S replace the user's stash, so its exact styling is not required.
+  const stashed = /\bdraft stashed\s*$/u.test(plainRow(start - 2)) || /\bdraft stashed\s*$/m.test(footer);
   const cells = styledCells(row.slice(2));
   if (!cells) return null;
   const text = cells.map(({ char }) => char).join("");
-  if (/[\p{C}\u00a0]/u.test(text) || /\[(?:Pasted|Image)\b/i.test(text)) return null;
+  // The rules and prompt are in place, so what cannot be read is the user's own input.
+  if (start !== end || /\[(?:Pasted|Image)\b/i.test(text)) return { content: "unreadable", stashed, idle };
+  if (/[\p{C}\u00a0]/u.test(text)) return null;
   const carets = cells.flatMap((cell, at) => (cell.reverse ? [at] : []));
   if (carets.length > 1) return null;
   const caret = carets[0];
@@ -69,14 +85,6 @@ function parseFrame(lines: string[], index: number, cols: number, column?: numbe
   const content: ComposerContent = plain ? "draft"
     : faint ? (atStart ? "suggestion" : "ambiguous")
     : covered ? "ambiguous" : "empty";
-  const preceding = stripVTControlCharacters(lines.slice(1, index - 1).join("\n")).trimEnd().split("\n").at(-1) ?? "";
-  const idle = !/^[✳✽✻]\s.*…/u.test(preceding.trimStart()) && !/esc to (?:interrupt|cancel)/i.test(footer);
-  const banner = lines[index - 2] ?? "";
-  // The fullscreen renderer right-aligns the stash banner above the rules instead of in the footer.
-  const fullscreenStash = native && /^ +\x1b\[0m\x1b\[38;2;153;153;153m draft stashed\x1b\[0m$/u.test(banner) &&
-    stripVTControlCharacters(banner).length === cols - 2;
-  if (native && !fullscreenStash && /\bdraft stashed\s*$/u.test(stripVTControlCharacters(banner))) return null;
-  const stashed = fullscreenStash || /\bdraft stashed\s*$/m.test(footer);
   return { content, stashed, idle };
 }
 
