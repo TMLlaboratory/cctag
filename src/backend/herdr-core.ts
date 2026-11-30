@@ -9,6 +9,9 @@ import { codexDriver, ownedCodexRollouts, HC_CODEX_SHARED_SERVER_NOTICE } from "
 import { isHcCodexIdleComposer } from "../agents/codex/prompts.js";
 import { sameTranscriptIdentity, verifiedTranscriptSize } from "../agents/transcript.js";
 import type { AgentDriver } from "../agents/driver.js";
+import { parseClaudeHcComposer } from "../agents/claude/composer.js";
+import { submitClaudeComposer } from "./submit-claude-composer.js";
+import { observeHcScreen } from "./hc-screen.js";
 import type {
   AnswerChannel,
   BlindChannel,
@@ -25,6 +28,7 @@ import { backendForTarget } from "./target.js";
 import {
   BackendUnavailable,
   CoreNotRunning,
+  EMPTY_SUBMIT_COMPOSER_STATE,
   ExpectationLost,
   SubmitRefused,
   UnknownTarget,
@@ -37,6 +41,7 @@ import {
   type HcCodexPromptStamp,
   type ListResult,
   type ScreenSnapshot,
+  type SubmitComposerState,
 } from "./types.js";
 
 const execFileAsync = promisify(execFile);
@@ -59,6 +64,9 @@ interface HcTerminal {
   cwd: string;
   state: string;
   title?: string | null;
+  cols?: number;
+  rows?: number;
+  screen?: string;
   foreground?: { argv?: string[]; pid?: number; cwd?: string; name?: string } | null;
   status?: { app?: string | null; state?: string | null; kind?: string | null } | null;
   turn?: number;
@@ -208,6 +216,7 @@ export class HcBackend implements Terminals {
   private async raw(args: string[], cancelled?: () => boolean): Promise<string> {
     await probeSocket(this.socket);
     const env: NodeJS.ProcessEnv = { ...process.env, HC_SOCKET: this.socket };
+    delete env.HC_SESSION;
     delete env.HC_TERMINAL_ID;
     delete env.HC_SCOPE;
     delete env.HC_TERMINAL_SOCKET;
@@ -426,7 +435,7 @@ export class HcBackend implements Terminals {
     return terminal;
   }
 
-  async submit(ref: AgentRef, text: string, ctx: SubmitContext): Promise<SubmitOutcome> {
+  private async submitCodex(ref: AgentRef, text: string, ctx: SubmitContext): Promise<SubmitOutcome> {
     try {
       const terminal = await this.assertWritable(ref, ctx.driver);
       if (ctx.driver.kind === "codex") {
@@ -447,18 +456,61 @@ export class HcBackend implements Terminals {
       if (err instanceof ExpectationLost) throw new SubmitRefused("agent-unverified", err.message);
       throw err;
     }
+    return this.send(ref, text, EMPTY_SUBMIT_COMPOSER_STATE, ctx.cancelled);
+  }
+
+  private async send(ref: AgentRef, text: string, composer: SubmitComposerState, cancelled: () => boolean): Promise<SubmitOutcome> {
     let result: { started?: boolean };
     try {
-      result = await this.json<{ started?: boolean }>(["send"], [addressOf(ref.target), text], () => ctx.cancelled());
+      result = await this.json<{ started?: boolean }>(["send"], [addressOf(ref.target), text], cancelled);
     } catch (err) {
-      if (err instanceof SubmitRefused) throw err;
+      if (err instanceof SubmitRefused) throw new SubmitRefused(err.reason, err.message, composer);
       if (err instanceof HcCliError && err.kind === "blocked") {
-        throw new SubmitRefused("gate", `herdr-core refused the send: ${err.message}`);
+        throw new SubmitRefused("gate", `herdr-core refused the send: ${err.message}`, composer);
       }
-      throw new WriteOutcomeUnknown(err);
+      throw new WriteOutcomeUnknown(err, { ...composer, submitUncertain: true });
     }
     // `started` is whether the agent began a turn; a slash command such as /model never does.
-    return { status: result.started === true ? "started" : "accepted", draftStashed: false };
+    return { status: result?.started === true ? "started" : "accepted", draftStashed: composer.stash === "stashed" };
+  }
+
+  async submit(ref: AgentRef, text: string, ctx: SubmitContext): Promise<SubmitOutcome> {
+    if (ctx.driver.kind !== "claude") return this.submitCodex(ref, text, ctx);
+    const address = addressOf(ref.target);
+    const refuse = (reason: SubmitRefused["reason"]) => new SubmitRefused(reason, `herdr-core: ${reason}`);
+    const read = async () => {
+      const observed = await observeHcScreen<HcTerminal>(this.socket, address);
+      const current = await this.assertWritable(ref, ctx.driver).catch((error: unknown) => {
+        if (error instanceof ExpectationLost) {
+          const reason = error.userMessage === HC_CLAUDE_CHANGED ? "agent-changed" : "agent-unverified";
+          throw new SubmitRefused(reason, error.message);
+        }
+        throw error;
+      });
+      if (!observed) throw new SubmitRefused("incomplete-screen", "herdr-core: no complete paint within 2s");
+      if (observed.terminal.screen !== "exact" || !observed.terminal.cols) {
+        throw new SubmitRefused("incomplete-screen",
+          `herdr-core: screen=${observed.terminal.screen} cols=${observed.terminal.cols}`);
+      }
+      if (observed.terminal.address !== address || claudeForegroundPid(observed.terminal) !== ref.pid) {
+        throw refuse("agent-changed");
+      }
+      if (current.status?.state === "blocked" || observed.terminal.status?.state === "blocked") throw refuse("gate");
+      const status = observed.terminal.status?.state;
+      if (observed.terminal.status?.app !== CLAUDE_APP || current.status?.app !== CLAUDE_APP ||
+          status !== current.status.state || (status !== "idle" && status !== "done")) throw refuse("not-idle");
+      const view = parseClaudeHcComposer(observed.ansi, observed.terminal.cols, observed.terminal.rows);
+      if (!view) {
+        throw new SubmitRefused("incomplete-screen",
+          `herdr-core: no composer in a ${Buffer.byteLength(observed.ansi)}-byte paint (${observed.terminal.cols}x${observed.terminal.rows})`);
+      }
+      return view;
+    };
+    return submitClaudeComposer(text, ctx, {
+      read,
+      key: async (...keys) => { await this.json(["keys"], [address, ...keys], ctx.cancelled); },
+      send: (composer) => this.send(ref, text, composer, ctx.cancelled),
+    });
   }
 
   openAnswer(ref: AgentRef, prompt: VerifiedPrompt, purpose?: "claude-model-switch"): AnswerChannel {
@@ -470,8 +522,8 @@ export class HcBackend implements Terminals {
   }
 
   /**
-   * hc has no way to type text without pressing Enter (`hc keys` takes key
-   * names only), so `text()` holds the value and the following `confirm()`
+   * hc cannot paste arbitrary text without pressing Enter, so `text()`
+   * holds the value and the following `confirm()`
    * pastes it with Enter through `hc send --force`. Anything else after
    * `text()` would need the text typed but not submitted, and is refused.
    */

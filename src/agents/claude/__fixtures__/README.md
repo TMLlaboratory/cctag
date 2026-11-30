@@ -43,5 +43,60 @@ Named-session frame, captured on 2026-10-12 from a live Claude Code 2.1.296 sess
 
 herdr-core frames, captured on 2026-11-06 from live Claude Code 2.1.318 sessions in throwaway herdr-core terminals (hc 0.1.18, qa-guide installed). Each stores `text`, `complete` and `how` from `hc read <terminal> --json` (the visible screen, 120 rows). Redactions keep each row's display width: `<plan>` replaces the account-tier label, `<user>` the local user name, and `<hook-note>` a local Stop-hook message about another repository.
 
+The composer ANSI captures were taken from logged-out scratch sessions
+running Claude Code 2.1.330 on 2026-11-22. They keep the prompt rows,
+colors, caret styling and rules. Paths are replaced with placeholders and
+legacy shell startup rows are omitted.
+
+- `hc-composer.ansi.json` contains read-only observer paints from herdr-core
+  0.1.21 at 200 columns. It includes a middle caret, whitespace at the end,
+  an intervening input after stash and the restored draft.
+
 - `hc-question.screen.json` — single-select question with the qa-guide pane to its right; the core reported `status.state: blocked`.
 - `hc-plan-approval.screen.json` — the plan-approval menu (`Ready to code?`); the core reported `blocked` with the message `approve plan`.
+
+- `hc-alternate-japanese-suggestion.ansi.json` contains a sanitized read-only
+  `observeHcScreen` paint from a live named Claude Code fullscreen session on
+  2026-11-24 (#77). The 119-column, 70-row geometry, composer rules, dim
+  suggestion row, and visible caret at row 65, column 3 are preserved. The
+  inactive screen and preceding content were blanked, footer text was
+  replaced in place, and the session name, window title and status metadata
+  were sanitized.
+- `hc-fullscreen-composer.ansi.json` contains read-only `observeHcScreen`
+  paints from a scratch, logged-in Claude Code 2.1.332 session with
+  `"tui": "fullscreen"` on hc 0.1.22, 200 columns by 120 rows, captured on
+  2026-11-29. It holds an empty composer, the first-run `Try "…"`
+  placeholder, a live prompt suggestion, a typed draft with the caret at its
+  end and at its start, and the stash banner over an empty composer and
+  over the placeholder. The placeholder and the suggestion are drawn faint
+  (SGR 2); typed text carries no attribute. Every row other than the
+  banner, the two rules and the input row was blanked, footer rows were
+  replaced with `  status`, the inactive main screen was dropped, and the
+  window title and the 7501 status message were replaced. The same session
+  showed that Ctrl+S leaves an empty composer unchanged when nothing is
+  stashed and brings a stash back when one exists, and that the fullscreen
+  stash banner was still drawn 60 seconds later.
+- `hc-composer-shapes.ansi.json` contains read-only `observeHcScreen` paints
+  captured on 2026-11-29 from logged-out Claude Code 2.1.332 sessions on hc
+  0.1.22 (200 columns by 120 rows), each started with its own empty
+  `CLAUDE_CONFIG_DIR`: classic renderer by default, fullscreen through
+  `"tui": "fullscreen"` in that directory's settings. It holds a typed draft
+  beside the classic footer marker (`… · draft stashed`), a classic and a
+  fullscreen two-line draft (caret on the last and on the first line), a
+  fullscreen line long enough to wrap, the fullscreen marker joined to
+  `ctrl+y to paste deleted text` over the `Try "…"` placeholder, and a
+  fullscreen composer whose caret is drawn as a reverse cell (right after
+  `/model`) under `Not logged in · run /login · draft stashed`. Rows above the
+  marker row were blanked in place; the inactive main screen of the
+  fullscreen paints was dropped. In the same kind of sessions the marker
+  stayed on screen through typing, Ctrl+U and the `ctrl+y` hint, for the ten
+  minutes measured in the classic renderer and the 75 seconds measured in the
+  fullscreen one.
+- `hc-model-result.screen.json` stores `text`, `complete` and `how` from
+  `hc read <terminal> --json` after `/model haiku` in a logged-out, safe-mode
+  Claude Code 2.1.330 session (classic renderer; the hc version was not
+  recorded). The echoed row
+  is `❯ /model haiku` with a plain space, and the result row follows it. The
+  scratch directory is replaced with `<scratch-workdir>`. The same command
+  path, run against a fullscreen Claude Code 2.1.332 session on 2026-11-29,
+  returned the same `Set model to …` row.

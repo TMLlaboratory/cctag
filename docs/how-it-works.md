@@ -189,6 +189,37 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
   (`[Image #1]`), as on herdr, and the paste-then-Enter of `hc send` was not
   swallowed by the conversion, so the Enter retry described in 5.8 is not used
   on herdr-core.
+- **Claude Code's composer.** Before a message, cctag reads the composer
+  through a read-only observer channel that keeps the paint's attributes, the
+  caret and trailing cells that `hc read` drops. Claude Code draws its
+  next-prompt suggestion and the first-run `Try "…"` placeholder faint (SGR 2)
+  and typed text plain, so cctag tells them apart without typing anything.
+  An empty composer, or one showing only a suggestion, receives the message
+  directly; whitespace hidden under the caret is accepted and may travel with
+  the message. A typed draft is stashed with one Ctrl+S, and the message is
+  sent only once the stash marker shows over a composer with no plain text.
+  cctag never presses Ctrl+S a second time: on an empty composer that brings
+  the stash back. Claude Code restores the draft after the send, and Slack
+  says the restoration was not checked. Claude Code keeps one stash, so a
+  press would replace one made earlier; the marker is therefore read wherever
+  the renderer puts it — in the footer, or right-aligned above the rules after
+  whatever hints share that row (`ctrl+y to paste deleted text`, the
+  logged-out notice) — and in any styling. On Claude Code 2.1.332 it stayed on
+  screen through typing and those hints, for the ten minutes measured in the
+  classic renderer and the 75 seconds measured in the fullscreen one.
+
+  cctag types no key and sends nothing when a stash is already shown (Ctrl+S
+  would bring it back), when a typed draft meets a slash command or a message
+  with images (a menu or the image conversion could interrupt the send before
+  the draft returns), when the draft spans several rows or holds a pasted
+  block or image (Ctrl+S has not been checked on those; Slack says the
+  composer holds unsent text), or when the only character sits under a
+  classic-mode caret, whose reverse video hides whether it is faint. Each
+  refusal, including one for `@cctag model`, is written to the Spoke's log
+  with the reason and, for an unreadable screen, which check failed. The
+  screen reading was checked against hc 0.1.22 and Claude Code 2.1.332; an
+  unreadable screen that keeps recurring after an update of either points at
+  a changed format, and Slack says so.
 - **Codex replies.** Pairing follows the terminal across `/new` and resume.
   Codex can keep both the old and new rollouts open through the next turn.
   cctag records the end of each open rollout before sending and binds the

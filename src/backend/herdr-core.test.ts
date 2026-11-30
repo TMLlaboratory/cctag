@@ -4,12 +4,14 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { createServer, Socket, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseClaudeHcComposer } from "../agents/claude/composer.js";
 import { CommandHandler } from "../commands.js";
 import type { Notifier } from "../notifier.js";
 import type { Pairing, PairingStore } from "../pairing.js";
 import { TurnEngine } from "../turn.js";
 import { claudeDriver } from "../agents/claude/driver.js";
 import { codexDriver, HC_CODEX_SHARED_SERVER_NOTICE, parseVerifiedHcCodexPrompt } from "../agents/codex/driver.js";
+import { submitRefusedText } from "./submit-notice.js";
 import { stripSidePane } from "./side-pane.js";
 import { HcBackend, HC_TYPED_TEXT_UNSUPPORTED, HC_UNSUPPORTED_AGENTS_NOTICE, type HcBackendOptions } from "./herdr-core.js";
 import { createTerminals, type SubmitContext, type Terminals } from "./index.js";
@@ -25,6 +27,21 @@ const CODEX_APPROVAL = JSON.parse(readFileSync(new URL("hc-approval.screen.json"
 const MODEL_SWITCH = JSON.parse(
   readFileSync(new URL("hc-model-switch-confirmation.screen.json", FIXTURES), "utf8"),
 ) as { text: string; capture: { status: string } };
+const MODEL_RESULT = JSON.parse(readFileSync(new URL("hc-model-result.screen.json", FIXTURES), "utf8")) as { text: string };
+const PAINTS = JSON.parse(readFileSync(new URL("hc-composer.ansi.json", FIXTURES), "utf8")) as Record<string, string>;
+const NATIVE_PAINT = JSON.parse(readFileSync(new URL("hc-alternate-native-composer.ansi.json", FIXTURES), "utf8")) as {
+  frame: string; cols: number; rows: number;
+};
+const FULLSCREEN = JSON.parse(readFileSync(new URL("hc-fullscreen-composer.ansi.json", FIXTURES), "utf8")) as {
+  cols: number; rows: number; paints: Record<string, string>;
+};
+const SHAPES = JSON.parse(readFileSync(new URL("hc-composer-shapes.ansi.json", FIXTURES), "utf8")) as {
+  cols: number; rows: number; paints: Record<string, string>;
+};
+const EMPTY = PAINTS["review-empty"]!;
+const DRAFT = PAINTS["caret-middle"]!;
+const STASHED = PAINTS["review-stashed"]!;
+const SUBMIT_TERMINAL = { address: "t1", agent: "claude-code", status: "idle", pid: 101 };
 
 interface FakeTerminal {
   address: string;
@@ -58,7 +75,15 @@ interface Fake {
  */
 function fakeHc(
   terminals: FakeTerminal[],
-  options: { screens?: string[]; incomplete?: boolean; send?: Record<string, unknown> | { error: { kind: string; message: string } } } = {},
+  options: {
+    screens?: string[];
+    incomplete?: boolean;
+    paints?: string[];
+    size?: { cols: number; rows: number };
+    changedAt?: number;
+    legacySession?: boolean;
+    send?: Record<string, unknown> | { error: { kind: string; message: string } };
+  } = {},
 ): Fake {
   const dir = mkdtempSync(join(tmpdir(), "cctag-hc-"));
   const bin = join(dir, "hc");
@@ -69,14 +94,14 @@ function fakeHc(
   mkdirSync(sessionsDir);
   for (const t of terminals) {
     if (t.pid !== undefined) {
-      writeFileSync(join(sessionsDir, `${t.pid}.json`), JSON.stringify({ pid: t.pid, startedAt: 101_000, sessionId: `session-${t.pid}`, cwd: `/repo/${t.address}` }));
+      writeFileSync(join(sessionsDir, `${t.pid}.json`), JSON.stringify({ sessionId: `session-${t.pid}`, cwd: `/repo/${t.address}`, ...(options.legacySession ? {} : { pid: t.pid, startedAt: 101_000 }) }));
     }
   }
   const script = `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const ops = args.includes("--") ? args.slice(args.indexOf("--") + 1) : [];
-const env = { HC_SOCKET: process.env.HC_SOCKET, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_SCOPE: process.env.HC_SCOPE, HC_TERMINAL_SOCKET: process.env.HC_TERMINAL_SOCKET };
+const env = { HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_SCOPE: process.env.HC_SCOPE, HC_TERMINAL_SOCKET: process.env.HC_TERMINAL_SOCKET, HC_SOCKET: process.env.HC_SOCKET, HC_SESSION: process.env.HC_SESSION };
 fs.appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify({ args, env }) + "\\n");
 const terminals = ${JSON.stringify(terminals)};
 const screens = ${JSON.stringify(options.screens ?? ["screen text"])};
@@ -114,6 +139,7 @@ if (args[0] === "ls") {
   chmodSync(bin, 0o755);
   const socket = join(dir, "core.sock");
   let server: Server | null = null;
+  let observation = 0;
   return {
     bin,
     socket,
@@ -129,7 +155,42 @@ if (args[0] === "ls") {
     setTerminal: (changes) => writeFileSync(terminalChanges, JSON.stringify(changes)),
     startCore: () =>
       new Promise((resolve) => {
-        server = createServer((socket) => socket.destroy());
+        server = createServer((socket) => {
+          socket.once("data", (hello) => {
+            assert.equal(JSON.parse(hello.toString()).method, "hello");
+            socket.write(JSON.stringify({ id: 0, result: { framed: true } }) + "\n");
+            socket.once("data", (bytes) => {
+              const request = JSON.parse(bytes.subarray(9).toString());
+              assert.equal(request.method, "terminal.attach");
+              assert.equal(request.params.observe, true);
+              assert.equal(request.params.history, 0);
+              const terminal = terminals.find((t) => t.address === request.params.terminal);
+              assert.ok(terminal);
+              const index = observation++;
+              const paint = options.paints ? options.paints[Math.min(index, options.paints.length - 1)]! : EMPTY;
+              const frame = (channel: number, value: string) => {
+                const payload = Buffer.from(value);
+                const header = Buffer.alloc(9);
+                header.writeUInt32LE(channel);
+                header.writeUInt32LE(payload.length, 5);
+                return Buffer.concat([header, payload]);
+              };
+              if (observation === options.changedAt) {
+                const path = join(sessionsDir, `${terminal.pid}.json`);
+                const old = JSON.parse(readFileSync(path, "utf8"));
+                writeFileSync(path, JSON.stringify({ ...old, startedAt: old.startedAt + 1 }));
+              }
+              socket.write(Buffer.concat([frame(0, JSON.stringify({ id: 1, result: {
+                channel: 1,
+                terminal: {
+                  address: terminal.address, state: "live", ...(options.size ?? { cols: 200 }), screen: "exact",
+                  foreground: { pid: terminal.pid, name: "claude" },
+                  status: { app: terminal.agent, state: terminal.status },
+                },
+              } })), frame(1, paint)]));
+            });
+          });
+        });
         server.listen(socket, () => resolve());
       }),
     cleanup: async () => {
@@ -168,6 +229,12 @@ function writes(fake: Fake): string[][] {
 
 function ref(address: string): AgentRef {
   return { target: `hc:${address}`, pid: 101, processStartedAt: 101_000, sessionId: "session-101" };
+}
+
+async function submitRef(backend: HcBackend): Promise<AgentRef> {
+  const agent = await backend.get("hc:t1");
+  assert.ok(agent);
+  return agent.ref;
 }
 
 function verified(screen: string): VerifiedPrompt {
@@ -364,6 +431,18 @@ test("only hc's not_found means gone; a finished terminal is gone too", async ()
   });
 });
 
+test("a pairing made before Claude Code recorded its start time is refused every write", async () => {
+  await withCore([SUBMIT_TERMINAL], { legacySession: true }, async (backend, fake) => {
+    await assert.rejects(backend.submit({ ...ref("t1"), processStartedAt: null }, "go", CTX), (error) => {
+      assert.ok(error instanceof SubmitRefused);
+      assert.equal(error.reason, "agent-unverified");
+      assert.match(submitRefusedText(error.reason, "herdr-core"), /前景で Claude Code を確認できなかった/u);
+      return true;
+    });
+    assert.deepEqual(writes(fake), []);
+  });
+});
+
 test("a stopped core is reported as unavailable and hc is never run, so cctag cannot start it", async () => {
   const fake = fakeHc([{ address: "t1", agent: "claude-code", status: "idle", pid: 101 }]);
   try {
@@ -382,15 +461,15 @@ test("a stopped core is reported as unavailable and hc is never run, so cctag ca
 });
 
 test("hc uses the probed socket without inheriting the Spoke's terminal context", async () => {
-  const inherited = { HC_SOCKET: "/unrelated/core.sock", HC_TERMINAL_ID: "t99", HC_SCOPE: "scope", HC_TERMINAL_SOCKET: "/unrelated/t99.sock" };
+  const inherited = { HC_SOCKET: "/unrelated/core.sock", HC_TERMINAL_ID: "t99", HC_SCOPE: "scope", HC_SESSION: "other-session", HC_TERMINAL_SOCKET: "/unrelated/t99.sock" };
   const saved = Object.keys(inherited).map((key) => [key, process.env[key]] as const);
   Object.assign(process.env, inherited);
   try {
     await withCore([{ address: "t1", agent: "claude-code", status: "idle", pid: 101 }], {}, async (backend, fake) => {
-      await backend.submit(ref("t1"), "hello", CTX);
+      await backend.submit(await submitRef(backend), "hello", CTX);
       const send = fake.calls().find((call) => call.args[0] === "send");
       assert.deepEqual(send?.args, ["send", "--json", "--", "t1", "hello"]);
-      assert.ok(fake.calls().every(({ env }) => env.HC_SOCKET === fake.socket));
+      assert.ok(fake.calls().every(({ env }) => Object.keys(env).length === 1 && env.HC_SOCKET === fake.socket));
       assert.deepEqual(send?.env, { HC_SOCKET: fake.socket });
     });
   } finally {
@@ -402,9 +481,10 @@ test("hc uses the probed socket without inheriting the Spoke's terminal context"
 });
 
 test("a message that starts with a hyphen is sent as text, not read as a flag", async () => {
-  await withCore([CLAUDE], {}, async (backend, fake) => {
-    await backend.submit(ref("t1"), "--force", CTX);
-    await backend.submit(ref("t1"), "-1 for that", CTX);
+  await withCore([SUBMIT_TERMINAL], {}, async (backend, fake) => {
+    const agent = await submitRef(backend);
+    await backend.submit(agent, "--force", CTX);
+    await backend.submit(agent, "-1 for that", CTX);
     assert.deepEqual(
       fake.calls().filter((call) => call.args[0] === "send").map((call) => call.args),
       [
@@ -416,42 +496,181 @@ test("a message that starts with a hyphen is sent as text, not read as a flag", 
 });
 
 test("submit cancelled during the send socket probe never starts the CLI", async (t) => {
-  await withCore([CLAUDE], {}, async (backend, fake) => {
+  for (const stashed of [false, true]) await t.test(stashed ? "after a stash" : "empty composer", async (t) => {
+    const paints = stashed ? [DRAFT, STASHED] : [EMPTY];
+    const keys = stashed ? [["ctrl+s"]] : [];
+    await withCore([SUBMIT_TERMINAL], { paints }, async (backend, fake) => {
+      // Each read opens the observer and probes the socket for hc get; each key and the send probe once.
+      const sendProbe = paints.length * 2 + keys.length + 1;
+      let probes = 0;
+      let cancelled = false;
+      const connect = Socket.prototype.connect;
+      const mock = t.mock.method(Socket.prototype, "connect", function (this: Socket, ...args: unknown[]) {
+        if (++probes === sendProbe) this.prependOnceListener("connect", () => { cancelled = true; });
+        return Reflect.apply(connect, this, args);
+      });
+      try {
+        await assert.rejects(backend.submit(ref("t1"), "cancel this", {
+          ...CTX,
+          cancelled: () => cancelled,
+        }), (error: unknown) => error instanceof SubmitRefused && error.reason === "cancelled" &&
+          error.composer.stash === (stashed ? "stashed" : "untouched"));
+      } finally {
+        mock.mock.restore();
+      }
+      assert.ok(cancelled);
+      assert.deepEqual(writes(fake).map((args) => args.slice(4)), keys);
+    });
+  });
+});
+
+test("cancelling during the Ctrl+S socket probe leaves the composer untouched", async (t) => {
+  await withCore([SUBMIT_TERMINAL], { paints: [DRAFT] }, async (backend, fake) => {
     let probes = 0;
     let cancelled = false;
     const connect = Socket.prototype.connect;
     const mock = t.mock.method(Socket.prototype, "connect", function (this: Socket, ...args: unknown[]) {
-      if (++probes === 2) this.prependOnceListener("connect", () => { cancelled = true; });
+      // One screen read and its get precede the key's socket probe.
+      if (++probes === 3) this.prependOnceListener("connect", () => { cancelled = true; });
       return Reflect.apply(connect, this, args);
     });
     try {
-      await assert.rejects(backend.submit(ref("t1"), "cancel this", {
-        ...CTX,
-        cancelled: () => cancelled,
-      }), (error: unknown) => error instanceof SubmitRefused && error.reason === "cancelled");
+      await assert.rejects(backend.submit(ref("t1"), "cancel this", { ...CTX, cancelled: () => cancelled }),
+        (error: unknown) => error instanceof SubmitRefused && error.reason === "cancelled" && error.composer.stash === "untouched");
     } finally {
       mock.mock.restore();
     }
-    assert.ok(cancelled);
-    assert.deepEqual(fake.calls().map(({ args }) => args[0]), ["get"]);
+    assert.deepEqual(writes(fake), []);
   });
 });
 
 test("submit reports whether the agent started a turn", async () => {
-  await withCore([CLAUDE], { send: { started: true, status: "working", turn: 2 } }, async (backend) => {
-    assert.deepEqual(await backend.submit(ref("t1"), "go", CTX), { status: "started", draftStashed: false });
+  await withCore([SUBMIT_TERMINAL], { send: { started: true, status: "working", turn: 2 } }, async (backend) => {
+    assert.deepEqual(await backend.submit(await submitRef(backend), "go", CTX), { status: "started", draftStashed: false });
   });
-  await withCore([CLAUDE], { send: { started: false, status: "idle", turn: 1 } }, async (backend) => {
-    assert.deepEqual(await backend.submit(ref("t1"), "/model", CTX), { status: "accepted", draftStashed: false });
+  await withCore([SUBMIT_TERMINAL], { send: { started: false, status: "idle", turn: 1 } }, async (backend) => {
+    assert.deepEqual(await backend.submit(await submitRef(backend), "/model", CTX), { status: "accepted", draftStashed: false });
   });
 });
 
 test("submit turns hc's refusal of a blocked terminal into a gate refusal, and other failures into an unknown outcome", async () => {
-  await withCore([CLAUDE], { send: { error: { kind: "blocked", message: "t1 is blocked (permission)" } } }, async (backend) => {
-    await assert.rejects(backend.submit(ref("t1"), "go", CTX), (err: unknown) => err instanceof SubmitRefused && err.reason === "gate");
+  await withCore([SUBMIT_TERMINAL], { send: { error: { kind: "blocked", message: "t1 is blocked (permission)" } } }, async (backend) => {
+    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX), (err: unknown) => err instanceof SubmitRefused && err.reason === "gate");
   });
-  await withCore([CLAUDE], { send: { error: { kind: "unavailable", message: "the core is stopping" } } }, async (backend) => {
-    await assert.rejects(backend.submit(ref("t1"), "go", CTX), WriteOutcomeUnknown);
+  await withCore([SUBMIT_TERMINAL], { send: { error: { kind: "unavailable", message: "the core is stopping" } } }, async (backend) => {
+    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX), WriteOutcomeUnknown);
+  });
+});
+
+test("core sends over an empty composer, a placeholder or a suggestion without any key", async () => {
+  for (const [paints, size] of [
+    [[EMPTY], undefined],
+    [[PAINTS.suggestion!], undefined],
+    [[FULLSCREEN.paints.empty!], FULLSCREEN],
+    [[FULLSCREEN.paints.placeholder!], FULLSCREEN],
+    [[FULLSCREEN.paints.suggestion!], FULLSCREEN],
+    [[NATIVE_PAINT.frame], NATIVE_PAINT],
+  ] as const) {
+    await withCore([SUBMIT_TERMINAL], { paints: [...paints], size: size && { cols: size.cols, rows: size.rows } }, async (backend, fake) => {
+      assert.deepEqual(await backend.submit(await submitRef(backend), "go", { ...CTX, hasImages: true }),
+        { status: "started", draftStashed: false });
+      assert.deepEqual(writes(fake), [["send", "--json", "--", "t1", "go"]]);
+    });
+  }
+});
+
+test("core stashes a typed draft with one Ctrl+S and sends once the stash shows", async () => {
+  for (const [paints, size] of [
+    [[DRAFT, DRAFT, STASHED], undefined],
+    [[FULLSCREEN.paints.typed!, FULLSCREEN.paints.stashed!], FULLSCREEN],
+    [[FULLSCREEN.paints["typed-start"]!, FULLSCREEN.paints["stashed-placeholder"]!], FULLSCREEN],
+  ] as const) {
+    await withCore([SUBMIT_TERMINAL], { paints: [...paints], size: size && { cols: size.cols, rows: size.rows } }, async (backend, fake) => {
+      assert.deepEqual(await backend.submit(await submitRef(backend), "go", CTX), { status: "started", draftStashed: true });
+      assert.deepEqual(writes(fake), [["keys", "--json", "--", "t1", "ctrl+s"], ["send", "--json", "--", "t1", "go"]]);
+    });
+  }
+});
+
+test("core types nothing but a single Ctrl+S into any captured composer", async () => {
+  const captured = [
+    ...Object.values(PAINTS).map((paint) => ({ paint, size: undefined })),
+    ...Object.values(FULLSCREEN.paints).map((paint) => ({ paint, size: { cols: FULLSCREEN.cols, rows: FULLSCREEN.rows } })),
+    ...Object.values(SHAPES.paints).map((paint) => ({ paint, size: { cols: SHAPES.cols, rows: SHAPES.rows } })),
+  ];
+  for (const { paint, size } of captured) {
+    await withCore([SUBMIT_TERMINAL], { paints: [paint, paint], size }, async (backend, fake) => {
+      await backend.submit(await submitRef(backend), "go", CTX).catch(() => undefined);
+      const keys = writes(fake).filter((args) => args[0] === "keys");
+      assert.ok(keys.length <= 1);
+      for (const args of keys) assert.deepEqual(args.slice(4), ["ctrl+s"]);
+    });
+  }
+});
+
+test("core refuses a typed draft with no key when the message is a slash command or carries images", async () => {
+  for (const [text, hasImages] of [["/model haiku", false], ["go", true]] as const) {
+    await withCore([SUBMIT_TERMINAL], { paints: [DRAFT] }, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), text, { ...CTX, hasImages }),
+        (error) => error instanceof SubmitRefused && error.reason === "draft" && error.composer.stash === "untouched");
+      assert.deepEqual(writes(fake), []);
+    });
+  }
+});
+
+test("core refuses captured multi-line and wrapped drafts with no key", async () => {
+  for (const name of ["classic-multiline", "fullscreen-multiline-first", "fullscreen-wrapped"]) {
+    const paint = SHAPES.paints[name]!;
+    await withCore([SUBMIT_TERMINAL], { paints: [paint], size: { cols: SHAPES.cols, rows: SHAPES.rows } }, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+        (error) => error instanceof SubmitRefused && error.reason === (name === "fullscreen-wrapped" ? "draft" : "existing-stash"));
+      assert.deepEqual(writes(fake), [], name);
+    });
+  }
+});
+
+test("core refuses a partial paint, an unreadable composer, an existing stash or an ambiguous letter without input", async () => {
+  for (const [paint, reason, message] of [
+    [PAINTS.empty!.slice(0, -8), "incomplete-screen", /no complete paint/],
+    [PAINTS["slash-dropdown"]!, "incomplete-screen", /no composer in a \d+-byte paint/],
+    [PAINTS.stashed!, "existing-stash", /existing-stash/],
+    [EMPTY.replace("\x1b[7m \x1b[0m", "\x1b[7mO\x1b[0m"), "probe-unverified", /probe-unverified/],
+  ] as const) {
+    await withCore([SUBMIT_TERMINAL], { paints: [paint] }, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+        (error) => error instanceof SubmitRefused && error.reason === reason && message.test(error.message));
+      assert.deepEqual(writes(fake), []);
+    });
+  }
+});
+
+test("a stash that does not show, or shows beside a draft, refuses after one Ctrl+S", async () => {
+  for (const after of [[DRAFT], [PAINTS.competing!, STASHED]]) {
+    await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, ...after] }, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+        (error) => error instanceof SubmitRefused && error.reason === "stash-unverified" && error.composer.stash === "uncertain");
+      assert.deepEqual(writes(fake), [["keys", "--json", "--", "t1", "ctrl+s"]]);
+    });
+  }
+});
+
+test("a Claude Code replaced after the Ctrl+S receives no send", async () => {
+  await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, STASHED], changedAt: 2 }, async (backend, fake) => {
+    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+      (error) => error instanceof SubmitRefused && error.reason === "agent-changed");
+    assert.deepEqual(writes(fake), [["keys", "--json", "--", "t1", "ctrl+s"]]);
+  });
+});
+
+test("core preserves accepted and unknown delivery outcomes after a stash", async () => {
+  await withCore([SUBMIT_TERMINAL], { paints: [DRAFT, STASHED], send: { started: false } }, async (backend) => {
+    assert.deepEqual(await backend.submit(await submitRef(backend), "go", CTX), { status: "accepted", draftStashed: true });
+  });
+  await withCore([SUBMIT_TERMINAL], {
+    paints: [DRAFT, STASHED], send: { error: { kind: "unavailable", message: "transport lost" } },
+  }, async (backend) => {
+    await assert.rejects(backend.submit(await submitRef(backend), "go", CTX),
+      (error) => error instanceof WriteOutcomeUnknown && error.composer.submitUncertain === true && error.composer.stash === "stashed");
   });
 });
 
@@ -553,7 +772,7 @@ test("a replaced Claude foreground or session refuses submit, answers, and Shift
         }));
         const stale = (error: unknown) => error instanceof ExpectationLost && notice.test(error.userMessage ?? "");
         await assert.rejects(backend.submit(agent.ref, "/model", CTX), (error: unknown) =>
-          error instanceof SubmitRefused && error.reason === "agent-unverified" && notice.test(error.message));
+          error instanceof SubmitRefused && error.reason === (notice.source.includes("切り替わりました") ? "agent-changed" : "agent-unverified") && notice.test(error.message));
         await assert.rejects(backend.openAnswer(agent.ref, verified(PLAN_SCREEN.text)).digit(1), stale);
         await assert.rejects(backend.openComposer(agent.ref, claudeDriver).backTab(), stale);
         assert.deepEqual(writes(fake), []);
@@ -618,12 +837,13 @@ test("Shift+Tab uses hc's key name after verifying the foreground", async () => 
 
 test("the Claude model command confirms the captured switch menu once even if it persists", async () => {
   await withCore([{ ...CLAUDE, status: MODEL_SWITCH.capture.status }], {
-    screens: [MODEL_SWITCH.text, MODEL_SWITCH.text, MODEL_SWITCH.text, ""],
+    screens: ["", MODEL_SWITCH.text, MODEL_SWITCH.text, MODEL_SWITCH.text, "❯ /model sonnet\n  ⎿  Set model to Sonnet 5.5"],
   }, async (backend, fake) => {
     const terminals = createTerminals({ herdr: null, orca: null, "herdr-core": backend });
     const agent = await terminals.get("hc:t1");
     assert.ok(agent);
-    await claudeDriver.runModelCommand!(terminals, agent, "sonnet");
+    const result = await claudeDriver.runModelCommand!(terminals, agent, "sonnet");
+    assert.equal(result.reply, "```\nSet model to Sonnet 5.5\n```");
     assert.deepEqual(writes(fake), [
       ["send", "--json", "--", "t1", "/model sonnet"],
       ["keys", "--json", "--", "t1", "1"],
@@ -632,12 +852,22 @@ test("the Claude model command confirms the captured switch menu once even if it
     const reads = calls.filter(([command]) => command === "read");
     assert.equal(reads.length, 5);
     assert.ok(reads.every((args) => !args.includes("--lines")));
-    const keyIndex = calls.findIndex(([command]) => command === "keys");
+    const keyIndex = calls.findIndex((args) => args[0] === "keys" && args.at(-1) === "1");
     assert.deepEqual(calls.slice(keyIndex - 3, keyIndex), [
       ["get", "--json", "--", "t1"],
       ["read", "--json", "--", "t1"],
       ["get", "--json", "--", "t1"],
     ]);
+  });
+});
+
+test("the Claude model command reads the captured result row, typed with a plain space after the prompt", async () => {
+  assert.match(MODEL_RESULT.text, /^❯ \/model haiku$/mu);
+  await withCore([{ ...CLAUDE, status: "done" }], { screens: ["", MODEL_RESULT.text] }, async (backend) => {
+    const agent = await backend.get("hc:t1");
+    assert.ok(agent);
+    const result = await claudeDriver.runModelCommand!(backend, agent, "haiku");
+    assert.equal(result.reply, "```\nSet model to Haiku 5.5 and saved as your default for new sessions\n```");
   });
 });
 
@@ -648,7 +878,7 @@ test("the Claude model command leaves unverified screens to the terminal", async
     ["changed screen before confirming", [MODEL_SWITCH.text, PLAN_SCREEN.text], false],
   ] as const) {
     await t.test(name, async () => {
-      await withCore([{ ...CLAUDE, status: "done" }], { screens: [...screens], incomplete }, async (backend, fake) => {
+      await withCore([{ ...CLAUDE, status: "done" }], { screens: ["", ...screens], incomplete }, async (backend, fake) => {
         const agent = await backend.get("hc:t1");
         assert.ok(agent);
         const result = await claudeDriver.runModelCommand!(backend, agent, "sonnet");

@@ -7,9 +7,11 @@ import { createBlindPermissionPrompt, createVerifiedPrompt } from "../../backend
 import {
   ExpectationLost,
   hasUnsendableC0Controls,
+  SubmitRefused,
   UNSENDABLE_TEXT_MESSAGE,
 } from "../../backend/types.js";
 import type { AgentInfo, AgentRef, ScreenSnapshot } from "../../backend/types.js";
+import { COMPOSER_BOTTOM_RULE_RE, NAMED_COMPOSER_TOP_RULE_RE } from "./composer.js";
 import {
   findPlanFeedbackOption,
   MODE_ALIASES,
@@ -108,25 +110,18 @@ function answerListsMatch(
   );
 }
 
-// A session given a name with `/rename` draws that name into the rule above the
-// prompt (`──── design ─`), and only that rule; the one below stays plain.
-// Captured live on Claude Code 2.1.291. Requiring a bare rule above refused
-// every Slack message to a named session as "not idle" (#28).
-const COMPOSER_TOP_RULE_RE = /^[─━]+(?: .+ [─━]+)?$/u;
-const COMPOSER_BOTTOM_RULE_RE = /^[─━]+$/u;
-
 function composerFooterStart(rows: readonly string[], acceptTryPlaceholder = false): number | null {
   for (let i = 1; i < rows.length - 1; i++) {
     const inputRow = rows[i]!.trim();
     const isTryPlaceholder = acceptTryPlaceholder && /^❯\s+Try ".+"$/u.test(inputRow);
     if (inputRow !== "❯" && !isTryPlaceholder) continue;
-    if (!COMPOSER_TOP_RULE_RE.test(rows[i - 1]!.trim()) || !COMPOSER_BOTTOM_RULE_RE.test(rows[i + 1]!.trim())) continue;
+    const upper = rows[i - 1]!.trim();
+    if ((!COMPOSER_BOTTOM_RULE_RE.test(upper) && !NAMED_COMPOSER_TOP_RULE_RE.test(upper)) ||
+      !COMPOSER_BOTTOM_RULE_RE.test(rows[i + 1]!.trim())) continue;
     if (rows.slice(i + 2).some((row) => row.trim())) return i - 1;
   }
   return null;
 }
-
-const NAMED_COMPOSER_TOP_RULE_RE = /^[─━]+ .+ [─━]+$/u;
 
 // Recovered only under a named rule: that is the one layout Orca's extractor is
 // known to miss (it lifts the text into `draft` only below a bare rule, Orca
@@ -294,20 +289,40 @@ async function runClaudeModelCommand(
   driver: AgentDriver,
   agent: AgentInfo,
   argsText: string,
+  cancelled: () => boolean,
 ): Promise<ModelCommandResult> {
+  const hc = agent.backend === "herdr-core";
+  const readPane = () => terminals.read(agent.ref.target, hc ? 0 : 40, hc ? "screen" : "history");
+  const before = hc ? await readPane().catch(() => null) : null;
+  if (hc && cancelled()) throw new SubmitRefused("cancelled", "model command cancelled");
   // Atomic submit — same reason as TurnEngine.startTurn: a separate
   // send-text + Enter races Claude Code's paste coalescing and can leave the
   // command unsent. Terminals.submit keeps it one server-side operation.
   const submitOutcome = await terminals.submit(agent.ref, `/model ${argsText}`, {
     driver,
-    cancelled: () => false,
+    cancelled: hc ? cancelled : () => false,
     transcriptGrew: () => false,
     retryLimit: 0,
     pollIntervalMs: 0,
   });
 
-  const hc = agent.backend === "herdr-core";
-  const readPane = () => terminals.read(agent.ref.target, hc ? 0 : 40, hc ? "screen" : "history");
+  const echoRow = `❯ /model ${argsText}`;
+  const oldEchoes = before?.complete ? before.text.split(/\r?\n/).filter((row) => row === echoRow).length : null;
+  const sameAgent = (current: AgentInfo) =>
+    current.agent === agent.agent && current.ref.pid !== null && current.ref.processStartedAt !== null &&
+    current.ref.pid === agent.ref.pid && current.ref.processStartedAt === agent.ref.processStartedAt &&
+    current.sessionId === agent.sessionId;
+  const modelResult = (text: string): ModelCommandResult | null => {
+    if (oldEchoes === null) return null;
+    const rows = text.split(/\r?\n/);
+    if (rows.filter((row) => row === echoRow).length <= oldEchoes) return null;
+    const echo = rows.lastIndexOf(echoRow);
+    const output = /^\s*⎿\s+(Set model to .+)$/u.exec(rows[echo + 1] ?? "")?.[1];
+    if (!output || output.includes("`")) return null;
+    const tail = output.endsWith("saved as your default") && rows[echo + 2]?.trim() === "for new sessions"
+      ? " for new sessions" : "";
+    return { reply: "```\n" + output + tail + "\n```", submitOutcome };
+  };
   const confirmAtTerminal = () => ({
     reply: "⚠️ モデル切り替えを確認できませんでした。確認画面が表示されている場合は、ターミナルで回答してください。",
     submitOutcome,
@@ -316,17 +331,18 @@ async function runClaudeModelCommand(
   let settled = false;
   for (let i = 0; i < 10 && !settled; i++) {
     await sleep(600);
-    const cur = await terminals.get(agent.ref.target);
-    if (!cur) break;
-
+    if (hc && cancelled()) return confirmAtTerminal();
     // Some confirmation menus — notably "Switch model? ... this
     // conversation is cached, switching means the full history gets
     // re-read" — Herdr keeps classifying this menu as `idle` rather than
     // `blocked` (verified empirically). So inspect the pane for a parseable menu
     // on every iteration, not only when status says `blocked` — otherwise this
     // dialog is mistaken for "already settled" and left unanswered.
-    const snapshot = await readPane();
-    if (hc && !snapshot.complete) return confirmAtTerminal();
+    const read = hc ? await readPane() : null;
+    const cur = await terminals.get(agent.ref.target);
+    if (!cur) break;
+    const snapshot = read ?? await readPane();
+    if (hc && (!snapshot.complete || !sameAgent(cur))) return confirmAtTerminal();
     const paneText = snapshot.text;
     const menu = parsePermissionMenu(paneText);
     if (hc && !menu && SWITCH_MODEL_HEADING.test(paneText)) return confirmAtTerminal();
@@ -334,7 +350,7 @@ async function runClaudeModelCommand(
       const parsed = driver.parseBlockedPane(paneText);
       if (hc) {
         if (parsed.kind !== "permission" || !isClaudeModelSwitchConfirmation(parsed)) return confirmAtTerminal();
-        if (!confirmed) {
+        if (!confirmed && !cancelled()) {
           confirmed = true;
           try {
             await terminals.openAnswer(agent.ref, parsed.verified, "claude-model-switch").digit(1);
@@ -350,15 +366,19 @@ async function runClaudeModelCommand(
     }
 
     const status = cur.evidence.kind === "classified" ? cur.evidence.status : "unknown";
+    if (hc) {
+      const result = modelResult(paneText);
+      if (result) return result;
+      if (status === "blocked") return confirmAtTerminal();
+      continue;
+    }
     if (status === "idle" || status === "done") {
       settled = true;
     }
   }
 
+  if (hc) return confirmAtTerminal();
   const snapshot = await readPane();
-  if (hc && (!snapshot.complete || SWITCH_MODEL_HEADING.test(snapshot.text))) {
-    return confirmAtTerminal();
-  }
   const snippet = stripFooterChrome(snapshot.text);
   return { reply: "```\n" + snippet.slice(-1500) + "\n```", submitOutcome };
 }
@@ -674,7 +694,7 @@ export const claudeDriver: AgentDriver = {
     },
   },
 
-  async runModelCommand(terminals, agent, argsText) {
-    return runClaudeModelCommand(terminals, claudeDriver, agent, argsText);
+  async runModelCommand(terminals, agent, argsText, cancelled = () => false) {
+    return runClaudeModelCommand(terminals, claudeDriver, agent, argsText, cancelled);
   },
 };

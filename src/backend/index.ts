@@ -18,6 +18,7 @@ export interface SubmitContext {
   retryLimit: number;
   /** The poll interval already used by TurnEngine before moving submit here. */
   pollIntervalMs: number;
+  hasImages?: boolean;
 }
 
 export interface AnswerChannel {

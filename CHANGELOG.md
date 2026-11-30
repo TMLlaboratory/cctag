@@ -26,6 +26,18 @@ would have to keep. Pin an exact version if that matters to you.
   a per-terminal writer. The pairing follows the terminal across `/new`
   and resume. Verified command approvals and Plan mode questions have Slack
   buttons, with a terminal fallback for other screens.
+- Claude Code on herdr-core accepts a Slack message while the composer holds
+  a typed draft: cctag stashes the draft with one Ctrl+S, sends, and Claude
+  Code restores it. cctag tells a faint suggestion from typed text by the
+  attributes Claude Code paints, so it types nothing to find out and sends
+  over an empty composer or a suggestion directly. It refuses without a key
+  when a stash is already shown, when a draft meets a slash command or
+  images, when the draft spans several rows or holds a pasted block (Slack
+  says the composer holds unsent text), or when the only character sits under
+  a classic-mode caret.
+- A refused submission, including one for `@cctag model`, is written to the
+  Spoke's log with a timestamp, its reason and the composer state; for
+  herdr-core, an unreadable screen also names the check that failed.
 
 ### Fixed
 

@@ -98,6 +98,7 @@ export class SubmitRefused extends Error {
     readonly reason:
       | "not-idle"
       | "draft"
+      | "existing-stash"
       | "probe-unverified"
       | "stash-unverified"
       | "gate"

@@ -56,6 +56,8 @@ turns an image path into a real image attachment — what the TUI shows as
 `[Image #1]` — so the model sees the screenshot. Other agents receive the path;
 whether they can read an image depends on their own tools. A message that's
 nothing but an image still starts a turn and supplies its path.
+On herdr-core, an image message to a Claude Code whose composer holds a typed
+draft is refused; send or clear the draft first.
 
 The path is deliberate, not incidental: base64 pasted into the prompt as text
 would cost roughly 50x the tokens (measured: a 2.8MB PNG is ~3.6k tokens

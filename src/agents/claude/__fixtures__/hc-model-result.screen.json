@@ -1,0 +1,5 @@
+{
+  "complete": true,
+  "how": "screen",
+  "text": " ▐▛███▛█   Claude Code v2.1.330\n▝▜██████▀  Haiku 5.5 · API Usage Billing\n ▝▝   ▝▝   <scratch-workdir>\n\n⚠ Safe mode: all customizations are off (CLAUDE.md, skills, plugins, hooks, MCP, agents, and more)\n  Restart without --safe-mode to turn customizations back on\n\n❯ /model haiku\n  ⎿  Set model to Haiku 5.5 and saved as your default for new sessions\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)                                                                                                                                      Not logged in · run /login"
+}

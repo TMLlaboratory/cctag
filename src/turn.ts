@@ -23,7 +23,7 @@ import {
   WRITE_OUTCOME_UNKNOWN_MESSAGE,
 } from "./backend/types.js";
 import type { AgentInfo, AgentRef, AgentStatus, BackendName, CodexRollout, HcCodexPromptContext, ScreenSnapshot, TranscriptIdentity } from "./backend/types.js";
-import { draftStashedText, submitRefusedText, writeOutcomeUnknownText } from "./backend/submit-notice.js";
+import { submitDraftNotice, submitRefusedText, writeOutcomeUnknownText } from "./backend/submit-notice.js";
 import { backendForTarget } from "./backend/target.js";
 import { PaneLeaseRegistry, type PaneLease } from "./leases.js";
 import { EMPTY_TRANSCRIPT_BOUNDARIES, resolveStatus, SettleTracker, transcriptBoundaries, type StatusResolution } from "./settle.js";
@@ -638,10 +638,12 @@ export class TurnEngine {
           transcriptGrew: () => (canVerify ? transcriptSizeSafe(tPath) > offset : null),
           retryLimit: retries,
           pollIntervalMs: this.opts.pollIntervalMs,
+          hasImages: prepared.imageCount > 0,
         });
-        if (outcome.draftStashed) {
+        const draftNotice = submitDraftNotice(outcome, backend);
+        if (draftNotice) {
           await this.notifier
-            .postReply(pairing.channel, pairing.threadTs ?? "", draftStashedText(backend))
+            .postReply(pairing.channel, pairing.threadTs ?? "", draftNotice)
             .catch(() => {});
         }
         if (backend !== "herdr" && outcome.status === "accepted") {
@@ -652,6 +654,8 @@ export class TurnEngine {
         // roll it back so the terminal doesn't stay stuck "busy" forever.
         this.turns.delete(paneId);
         if (err instanceof SubmitRefused) {
+          console.error(`[turn ${paneId}] ${new Date().toISOString()} submit refused: ${err.reason} (${err.message}); ` +
+            `probe=${err.composer.probe ?? "none"} stash=${err.composer.stash}`);
           const notice = backend === "herdr-core" && driver.kind === "codex" && err.reason === "agent-unverified"
             ? `⚠️ ${err.message}`
             : submitRefusedText(err.reason, backend, err.composer);
@@ -659,7 +663,7 @@ export class TurnEngine {
           return;
         }
         if (err instanceof WriteOutcomeUnknown) {
-          await statusHandle.update(writeOutcomeUnknownText(err)).catch(() => {});
+          await statusHandle.update(writeOutcomeUnknownText(err, backend)).catch(() => {});
           return;
         }
         await statusHandle.update("❌ 開始に失敗しました").catch(() => {});

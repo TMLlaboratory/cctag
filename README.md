@@ -182,6 +182,18 @@ confirm what happened, it sends nothing and says in the thread what may be left
 in the composer. This was verified with Claude Code 2.1.287; on other versions
 a message may be refused while a suggestion is shown.
 
+On herdr-core, cctag reads the attributes Claude Code paints, so it types
+nothing to tell a suggestion from a draft: the suggestion is drawn faint and
+typed text is not. An empty composer or one showing only a suggestion receives
+the message directly. A typed draft is stashed with one Ctrl+S and restored by
+Claude Code after the send. cctag types no key and sends nothing when a stash
+is already shown, when a typed draft meets a slash command or a message with
+images, when the draft spans several rows or holds a pasted block, or when the
+only character sits under a classic-mode caret. Each refusal is written to the
+Spoke's log. This was verified with hc 0.1.22 and Claude Code 2.1.332 in both
+the classic and the fullscreen mode; an update of either can change the screen
+format, and cctag then refuses to send rather than guess.
+
 For a fuller walkthrough of the mechanism — Hub/Spoke roles, how herdr's
 agent registry differs from raw pane access, why a turn ending is decided
 from the transcript, the AskUserQuestion detection quirk, how attachments are
