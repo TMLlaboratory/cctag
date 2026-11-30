@@ -11,6 +11,11 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
+Spoke only: the Hub and the Hub–Spoke messages are unchanged, so a 0.6.x Hub
+serves a 0.7.0 Spoke. herdr and Orca pairings keep their format.
+
 ### Added
 
 - A herdr-core backend. cctag drives Claude Code in
@@ -55,6 +60,12 @@ would have to keep. Pin an exact version if that matters to you.
   and a button press stopped on its screen check. The countdown is now
   recognized by its shape (a ⚠ row with an m:ss timer), not its words. The
   parser is shared, so this applies to herdr and Orca as well.
+
+### Changed
+
+- The command in a Slack permission request is posted as plain text, split
+  into as many sections as it needs, instead of a code block cut at 2,900
+  characters. This applies to every backend.
 
 ## [0.6.3] - 2026-10-31
 
@@ -500,7 +511,8 @@ actually starts.
 - A permission prompt's quoted context no longer reaches past the rule that
   bounds it, which used to paste unrelated output into the Slack code block.
 
-[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/TMLlaboratory/cctag/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/TMLlaboratory/cctag/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/TMLlaboratory/cctag/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/TMLlaboratory/cctag/compare/v0.6.0...v0.6.1
