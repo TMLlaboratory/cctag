@@ -14,6 +14,8 @@ export interface SubmitContext {
   driver: AgentDriver;
   cancelled(): boolean;
   transcriptGrew(): boolean | null;
+  /** Whether the agent's transcript says its last turn ended; absent when no transcript is known. */
+  turnEnded?(): Promise<boolean>;
   /** Herdr's existing image-upload retry budget; ordinary prompts use one poll. */
   retryLimit: number;
   /** The poll interval already used by TurnEngine before moving submit here. */

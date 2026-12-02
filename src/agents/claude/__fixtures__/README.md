@@ -92,6 +92,16 @@ legacy shell startup rows are omitted.
   stayed on screen through typing, Ctrl+U and the `ctrl+y` hint, for the ten
   minutes measured in the classic renderer and the 75 seconds measured in the
   fullscreen one.
+- `hc-background-shells.ansi.json` holds a read-only `observeHcScreen` paint
+  (`frame`, 200 columns by 120 rows) and the `status` and `records` of
+  `hc get --json`, both captured on 2026-12-02 from a scratch Claude Code
+  2.1.333 session (Haiku, `"tui": "fullscreen"`) on hc 0.1.22. The session had
+  started two `sleep` commands with `run_in_background` and ended its turn: the
+  composer is empty, the footer reads `2 shells · ↓ to manage`, the root
+  status stays `working` with `1 shell still running`, and the paint ends with
+  three 7501 reports, the root's and one per background shell. Every row
+  above the turn's `✻ … · 2 shells still running` row was blanked in place, and
+  the three status-line rows were replaced with `<statusline>`.
 - `hc-model-result.screen.json` stores `text`, `complete` and `how` from
   `hc read <terminal> --json` after `/model haiku` in a logged-out, safe-mode
   Claude Code 2.1.330 session (classic renderer; the hc version was not

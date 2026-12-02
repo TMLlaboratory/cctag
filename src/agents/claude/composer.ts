@@ -17,7 +17,8 @@ const PROMPT = "❯\u00a0";
 const SGR = /\x1b\[[0-9;]*m/g;
 const ALTERNATE_SCREEN = /\x1b\[\?(?:47|1047|1049)h/u;
 const ALTERNATE_PAINT = /^\x1b\[\?1049h\x1b\[!p(\x1b\[\?25l)?(?:\x1b\[\?(?:1000|1002|1003|1004|1006|2004|2031)h)*\x1b\[3g(?:\x1b\[\d+G\x1bH)*\x1b\[H/u;
-const ALTERNATE_TRAILER = /^\x1b\[>4;2m\x1b\[\d+;\d+H\x1b\[0m(?:\x1b\[=\d+;\d+u)?(?:\x1b\(B)?(?:\x1b\]2;[^\p{Cc}]*\x1b\\)?(?:\x1b\[\?9001l)?\x1b\]7501;[^\p{Cc}]*\x1b\\$/u;
+// Not exactly one 7501 record: each running background task adds its own after the root (Claude Code 2.1.332–2.1.333).
+const ALTERNATE_TRAILER = /^\x1b\[>4;2m\x1b\[\d+;\d+H\x1b\[0m(?:\x1b\[=\d+;\d+u)?(?:\x1b\(B)?(?:\x1b\]2;[^\p{Cc}]*\x1b\\)?(?:\x1b\[\?9001l)?(?:\x1b\]7501;[^\p{Cc}]*\x1b\\)+$/u;
 
 export function parseClaudeHcComposer(ansi: string, cols: number, rows?: number): ClaudeComposer | null {
   if (!ansi.startsWith("\x18\x1b[!p") || !ansi.includes("\x1b[H\x1b[2J")) return null;
