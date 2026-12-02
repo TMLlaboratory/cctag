@@ -11,6 +11,16 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+### Fixed
+
+- A Slack message to Claude Code on herdr-core is no longer refused as "not
+  waiting for input" after a turn that started a background shell. Claude Code
+  goes on reporting `working` once such a turn has ended, so cctag now also
+  sends when Claude Code reports a running background task and its transcript
+  ends on the harness's own end of the turn; a turn still in progress is
+  refused as before. The fullscreen composer is also read when each background
+  task adds its own status report to the end of the screen.
+
 ## [0.7.0] - 2026-11-30
 
 Spoke only: the Hub and the Hub–Spoke messages are unchanged, so a 0.6.x Hub

@@ -38,6 +38,9 @@ const FULLSCREEN = JSON.parse(readFileSync(new URL("hc-fullscreen-composer.ansi.
 const SHAPES = JSON.parse(readFileSync(new URL("hc-composer-shapes.ansi.json", FIXTURES), "utf8")) as {
   cols: number; rows: number; paints: Record<string, string>;
 };
+const BACKGROUND = JSON.parse(readFileSync(new URL("hc-background-shells.ansi.json", FIXTURES), "utf8")) as {
+  cols: number; rows: number; frame: string; get: { records: Record<string, unknown> };
+};
 const EMPTY = PAINTS["review-empty"]!;
 const DRAFT = PAINTS["caret-middle"]!;
 const STASHED = PAINTS["review-stashed"]!;
@@ -56,6 +59,7 @@ interface FakeTerminal {
   statusMs?: number;
   name?: string | null;
   title?: string;
+  records?: Record<string, unknown>;
 }
 
 interface Fake {
@@ -118,7 +122,7 @@ if (args[0] === "ls") {
     address: t.address, name: t.name ?? null, cwd: "/created/here", state: t.state ?? "live", title: t.title ?? "",
     foreground: t.pid === undefined ? null : { pid: t.pid, cwd: "/moved/here", name: t.foregroundName ?? "claude", argv: t.argv },
     status: t.status == null ? null : { app: t.agent, state: t.status, kind: t.kind },
-    turn: t.turn ?? 2, status_ms: t.statusMs ?? 100,
+    records: t.records ?? null, turn: t.turn ?? 2, status_ms: t.statusMs ?? 100,
   });
 } else if (args[0] === "read") {
   find(ops[0]);
@@ -560,6 +564,29 @@ test("submit turns hc's refusal of a blocked terminal into a gate refusal, and o
   await withCore([SUBMIT_TERMINAL], { send: { error: { kind: "unavailable", message: "the core is stopping" } } }, async (backend) => {
     await assert.rejects(backend.submit(await submitRef(backend), "go", CTX), WriteOutcomeUnknown);
   });
+});
+
+test("core sends to a Claude Code kept working only by a background task once its transcript says the turn ended", async () => {
+  const options = { paints: [BACKGROUND.frame], size: { cols: BACKGROUND.cols, rows: BACKGROUND.rows } };
+  const working = { ...SUBMIT_TERMINAL, status: "working", records: BACKGROUND.get.records };
+  for (const terminal of [working, { ...working, status: "done" }]) {
+    await withCore([terminal], options, async (backend, fake) => {
+      assert.deepEqual(await backend.submit(await submitRef(backend), "go", { ...CTX, turnEnded: async () => true }),
+        { status: "started", draftStashed: false });
+      assert.deepEqual(writes(fake), [["send", "--json", "--", "t1", "go"]]);
+    });
+  }
+  for (const [terminal, turnEnded] of [
+    [working, async () => false],
+    [working, undefined],
+    [{ ...working, records: {} }, async () => true],
+  ] as const) {
+    await withCore([terminal], options, async (backend, fake) => {
+      await assert.rejects(backend.submit(await submitRef(backend), "go", { ...CTX, turnEnded }),
+        (error) => error instanceof SubmitRefused && error.reason === "not-idle");
+      assert.deepEqual(writes(fake), []);
+    });
+  }
 });
 
 test("core sends over an empty composer, a placeholder or a suggestion without any key", async () => {

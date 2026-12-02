@@ -449,6 +449,49 @@ test("an accepted Orca turn ignores a historical completion until its own transc
   }
 });
 
+test("submit can ask whether the transcript's last turn ended", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "cctag-turn-ended-"));
+  const sessionId = "session-turn-ended";
+  const transcriptPath = claudeDriver.locateTranscript(cwd, sessionId);
+  assert.ok(transcriptPath);
+  const transcriptDir = dirname(transcriptPath);
+  mkdirSync(transcriptDir, { recursive: true });
+  writeClaudeTurn(transcriptPath, "2026-12-02T00:55:00.000Z", "OK");
+
+  const pairing: Pairing = { ...fakePairing(), paneId: "hc:t1", backend: "herdr-core" };
+  const { notifier } = fakeNotifier();
+  const seen: Array<boolean | undefined> = [];
+  const terminals = fakeBackend(() => "working", () => "", {
+    async get(target) {
+      return { ...fakeAgent("working", "herdr-core"), ref: { target, pid: 42, processStartedAt: 1, sessionId }, sessionId, cwd };
+    },
+    async submit(_ref, _text, ctx) {
+      seen.push(await ctx.turnEnded?.());
+      // A turn a background task's notification starts, as Claude Code 2.1.333 writes it.
+      appendFileSync(transcriptPath, `${JSON.stringify({ type: "user", timestamp: "2026-12-02T00:59:00.000Z",
+        message: { role: "user", content: "<task-notification>done</task-notification>" } })}\n`);
+      seen.push(await ctx.turnEnded?.());
+      // A response's `end_turn` is not the harness ending the turn; only its `turn_duration` is.
+      appendFileSync(transcriptPath, `${JSON.stringify({ type: "assistant", timestamp: "2026-12-02T00:59:01.000Z",
+        message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "noted" }] } })}\n`);
+      seen.push(await ctx.turnEnded?.());
+      appendFileSync(transcriptPath, `${JSON.stringify({ type: "system", subtype: "turn_duration",
+        timestamp: "2026-12-02T00:59:02.000Z", durationMs: 2_000 })}\n`);
+      seen.push(await ctx.turnEnded?.());
+      return { status: "accepted", draftStashed: false };
+    },
+  }, "herdr-core");
+  const engine = engineFor(terminals, notifier, 600_000);
+  try {
+    await engine.startTurn(pairing, "U1", "go");
+    assert.deepEqual(seen, [true, false, false, true]);
+  } finally {
+    engine.abortAll();
+    rmSync(transcriptDir, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("a new session does not inherit a blocked status on an incomplete screen", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "cctag-session-reset-"));
   let transcriptDir = "";

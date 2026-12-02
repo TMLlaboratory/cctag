@@ -69,6 +69,8 @@ interface HcTerminal {
   screen?: string;
   foreground?: { argv?: string[]; pid?: number; cwd?: string; name?: string } | null;
   status?: { app?: string | null; state?: string | null; kind?: string | null } | null;
+  /** The program's non-root status records by id; Claude Code reports one per background task. */
+  records?: Record<string, { state?: string | null } | null> | null;
   turn?: number;
   status_ms?: number;
 }
@@ -498,7 +500,13 @@ export class HcBackend implements Terminals {
       if (current.status?.state === "blocked" || observed.terminal.status?.state === "blocked") throw refuse("gate");
       const status = observed.terminal.status?.state;
       if (observed.terminal.status?.app !== CLAUDE_APP || current.status?.app !== CLAUDE_APP ||
-          status !== current.status.state || (status !== "idle" && status !== "done")) throw refuse("not-idle");
+          status !== current.status.state) throw refuse("not-idle");
+      // `working` is not taken at its word: Claude Code keeps it after a turn that leaves a background task
+      // running (2.1.332–2.1.333), so a running task plus a transcript whose last turn ended means it waits for input.
+      const backgroundOnly = status === "working" &&
+        Object.values(current.records ?? {}).some((record) => record?.state === "working") &&
+        await ctx.turnEnded?.() === true;
+      if (status !== "idle" && status !== "done" && !backgroundOnly) throw refuse("not-idle");
       const view = parseClaudeHcComposer(observed.ansi, observed.terminal.cols, observed.terminal.rows);
       if (!view) {
         throw new SubmitRefused("incomplete-screen",

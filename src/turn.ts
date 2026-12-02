@@ -29,7 +29,7 @@ import { PaneLeaseRegistry, type PaneLease } from "./leases.js";
 import { EMPTY_TRANSCRIPT_BOUNDARIES, resolveStatus, SettleTracker, transcriptBoundaries, type StatusResolution } from "./settle.js";
 import type { Pairing } from "./pairing.js";
 import { isUnsupportedByRemote, type MessageHandle, type Notifier } from "./notifier.js";
-import { readNewRecords, readRecentRecords, readVerifiedRecords, sameTranscriptIdentity, transcriptSizeSafe, verifiedTranscriptSize } from "./agents/transcript.js";
+import { readLastMatchingRecordBefore, readNewRecords, readRecentRecords, readVerifiedRecords, sameTranscriptIdentity, transcriptSizeSafe, verifiedTranscriptSize } from "./agents/transcript.js";
 import { agentTranscriptPath, driverFor, type AgentDriver, type AskUserQuestionPaneInfo, type BlockedPrompt } from "./agents/driver.js";
 import { isCodexSubmittedInput } from "./agents/codex/transcript.js";
 import { promptFingerprint } from "./agents/fingerprint.js";
@@ -636,6 +636,13 @@ export class TurnEngine {
           driver,
           cancelled: () => lease.cancelled,
           transcriptGrew: () => (canVerify ? transcriptSizeSafe(tPath) > offset : null),
+          turnEnded: canVerify ? async () => {
+            // Not an assistant `end_turn`: one response ending is not the harness ending the turn (a Stop hook can
+            // still continue it), so only the harness's own boundaries count.
+            const last = await readLastMatchingRecordBefore(tPath, transcriptSizeSafe(tPath),
+              (record) => record.type !== "assistant" && driver.extractLifecycle([record]).length > 0);
+            return !!last?.record && transcriptBoundaries(driver.extractLifecycle([last.record])).lastBoundary === "ended";
+          } : undefined,
           retryLimit: retries,
           pollIntervalMs: this.opts.pollIntervalMs,
           hasImages: prepared.imageCount > 0,

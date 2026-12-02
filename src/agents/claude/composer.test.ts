@@ -180,3 +180,11 @@ test("hc reads a spinner above a Tip row as a running turn", () => {
   lines[prompt - 4] = "✻ Worked for 3s";
   assert.equal(parseClaudeHcComposer(lines.join("\r\n"), shapes.cols, shapes.rows)?.idle, true);
 });
+
+test("hc reads the fullscreen composer while background tasks add their own status records", () => {
+  const capture: { cols: number; rows: number; frame: string } = JSON.parse(
+    readFileSync(new URL("./__fixtures__/hc-background-shells.ansi.json", import.meta.url), "utf8"),
+  );
+  assert.equal(capture.frame.match(/\x1b\]7501;/gu)?.length, 3);
+  assert.deepEqual(parseClaudeHcComposer(capture.frame, capture.cols, capture.rows), { content: "empty", stashed: false, idle: true });
+});
