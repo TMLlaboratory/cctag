@@ -450,6 +450,8 @@ test("an accepted Orca turn ignores a historical completion until its own transc
 });
 
 test("submit can ask whether the transcript's last turn ended", async () => {
+  const boundaryFixtures = ["claude-interrupt.jsonl", "claude-model.jsonl"].map((name) =>
+    readFileSync(new URL(`./agents/claude/__fixtures__/${name}`, import.meta.url), "utf8").trimEnd());
   const cwd = mkdtempSync(join(tmpdir(), "cctag-turn-ended-"));
   const sessionId = "session-turn-ended";
   const transcriptPath = claudeDriver.locateTranscript(cwd, sessionId);
@@ -468,8 +470,9 @@ test("submit can ask whether the transcript's last turn ended", async () => {
     async submit(_ref, _text, ctx) {
       seen.push(await ctx.turnEnded?.());
       // A turn a background task's notification starts, as Claude Code 2.1.333 writes it.
-      appendFileSync(transcriptPath, `${JSON.stringify({ type: "user", timestamp: "2026-12-02T00:59:00.000Z",
-        message: { role: "user", content: "<task-notification>done</task-notification>" } })}\n`);
+      const notification = `${JSON.stringify({ type: "user", timestamp: "2026-12-02T00:59:00.000Z",
+        message: { role: "user", content: "<task-notification>done</task-notification>" } })}\n`;
+      appendFileSync(transcriptPath, notification);
       seen.push(await ctx.turnEnded?.());
       // A response's `end_turn` is not the harness ending the turn; only its `turn_duration` is.
       appendFileSync(transcriptPath, `${JSON.stringify({ type: "assistant", timestamp: "2026-12-02T00:59:01.000Z",
@@ -478,13 +481,19 @@ test("submit can ask whether the transcript's last turn ended", async () => {
       appendFileSync(transcriptPath, `${JSON.stringify({ type: "system", subtype: "turn_duration",
         timestamp: "2026-12-02T00:59:02.000Z", durationMs: 2_000 })}\n`);
       seen.push(await ctx.turnEnded?.());
+      for (const fixture of boundaryFixtures) {
+        appendFileSync(transcriptPath, `${fixture}\n`);
+        seen.push(await ctx.turnEnded?.());
+        appendFileSync(transcriptPath, notification);
+        seen.push(await ctx.turnEnded?.());
+      }
       return { status: "accepted", draftStashed: false };
     },
   }, "herdr-core");
   const engine = engineFor(terminals, notifier, 600_000);
   try {
     await engine.startTurn(pairing, "U1", "go");
-    assert.deepEqual(seen, [true, false, false, true]);
+    assert.deepEqual(seen, [true, false, false, true, true, false, true, false]);
   } finally {
     engine.abortAll();
     rmSync(transcriptDir, { recursive: true, force: true });

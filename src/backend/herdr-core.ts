@@ -503,6 +503,8 @@ export class HcBackend implements Terminals {
           status !== current.status.state) throw refuse("not-idle");
       // `working` is not taken at its word: Claude Code keeps it after a turn that leaves a background task
       // running (2.1.332–2.1.333), so a running task plus a transcript whose last turn ended means it waits for input.
+      // Not rechecked before the send: a turn a task's notification starts keeps `working`, the only status
+      // `hc send --if` can guard on, so no recheck closes the gap before the write; `done`'s path has the same gap.
       const backgroundOnly = status === "working" &&
         Object.values(current.records ?? {}).some((record) => record?.state === "working") &&
         await ctx.turnEnded?.() === true;

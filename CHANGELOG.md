@@ -13,13 +13,14 @@ would have to keep. Pin an exact version if that matters to you.
 
 ### Fixed
 
-- A Slack message to Claude Code on herdr-core is no longer refused as "not
-  waiting for input" after a turn that started a background shell. Claude Code
-  goes on reporting `working` once such a turn has ended, so cctag now also
-  sends when Claude Code reports a running background task and its transcript
-  ends on the harness's own end of the turn; a turn still in progress is
-  refused as before. The fullscreen composer is also read when each background
-  task adds its own status report to the end of the screen.
+- cctag can now send a Slack message to Claude Code on herdr-core when it
+  still reports `working` with a running background task. This requires an
+  input-ready composer and a latest transcript boundary of `turn_duration`,
+  a user interruption, or `<local-command-stdout>`. If a background task's
+  completion notification starts a new turn after these checks and before
+  `hc send` writes, the message can still be sent during that turn. The
+  fullscreen composer is also read when each background task adds its own
+  status report to the end of the screen.
 
 ## [0.7.0] - 2026-11-30
 
