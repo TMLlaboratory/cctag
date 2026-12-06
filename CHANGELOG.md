@@ -11,6 +11,17 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+### Fixed
+
+- cctag can now send a Slack message to Claude Code on herdr-core when it
+  still reports `working` with a running background task. This requires an
+  input-ready composer and a latest transcript boundary of `turn_duration`,
+  a user interruption, or `<local-command-stdout>`. If a background task's
+  completion notification starts a new turn after these checks and before
+  `hc send` writes, the message can still be sent during that turn. The
+  fullscreen composer is also read when each background task adds its own
+  status report to the end of the screen.
+
 ## [0.7.0] - 2026-11-30
 
 Spoke only: the Hub and the Hub–Spoke messages are unchanged, so a 0.6.x Hub
