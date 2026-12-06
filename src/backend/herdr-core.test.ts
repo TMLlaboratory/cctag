@@ -82,6 +82,8 @@ function fakeHc(
   options: {
     screens?: string[];
     incomplete?: boolean;
+    /** A fullscreen program: a read with history lines is incomplete, the screen alone is complete. */
+    noHistory?: boolean;
     paints?: string[];
     size?: { cols: number; rows: number };
     changedAt?: number;
@@ -128,7 +130,8 @@ if (args[0] === "ls") {
   find(ops[0]);
   const n = Number(fs.existsSync(${JSON.stringify(readCount)}) ? fs.readFileSync(${JSON.stringify(readCount)}, "utf8") : "0");
   fs.writeFileSync(${JSON.stringify(readCount)}, String(n + 1));
-  out({ text: screens[Math.min(n, screens.length - 1)], complete: ${!options.incomplete}, how: "screen" });
+  const history = args.includes("--lines");
+  out({ text: screens[Math.min(n, screens.length - 1)], complete: ${!options.incomplete} && !(${!!options.noHistory} && history), how: "screen" });
 } else if (args[0] === "send") {
   if (send.error) fail(send.error.kind, send.error.message, 9);
   out(send);
@@ -714,6 +717,27 @@ test("read asks for history lines only for the history region and strips the sid
     );
     assert.equal(screen.complete, true);
     assert.ok(!screen.text.includes("AI解説"), "the qa-guide pane is stripped");
+  });
+});
+
+test("a history read of a fullscreen program falls back to the complete screen", async () => {
+  await withCore([CLAUDE], { screens: [QUESTION_SCREEN.text], noHistory: true }, async (backend, fake) => {
+    const snapshot = await backend.read("hc:t1", 200, "history");
+    assert.deepEqual(
+      fake.calls().filter((call) => call.args[0] === "read").map((call) => call.args),
+      [
+        ["read", "--lines", "200", "--json", "--", "t1"],
+        ["read", "--json", "--", "t1"],
+      ],
+    );
+    assert.equal(snapshot.complete, true);
+    assert.equal(claudeDriver.parseBlockedPane(snapshot.text).kind, "question");
+  });
+});
+
+test("a screen that is itself incomplete stays incomplete after the fallback", async () => {
+  await withCore([CLAUDE], { screens: [QUESTION_SCREEN.text], incomplete: true }, async (backend) => {
+    assert.equal((await backend.read("hc:t1", 200, "history")).complete, false);
   });
 });
 

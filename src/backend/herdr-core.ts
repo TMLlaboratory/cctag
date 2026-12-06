@@ -385,8 +385,15 @@ export class HcBackend implements Terminals {
       }
       return { text: screen.text, complete: true, draft: null, hcCodexPromptKind: after };
     }
-    const command = region === "history" && lines > 0 ? ["read", "--lines", String(lines)] : ["read"];
-    const result = await this.json<{ text?: string; complete?: boolean }>(command, [addressOf(target)]);
+    const screen = () => this.json<{ text?: string; complete?: boolean }>(["read"], [addressOf(target)]);
+    let result = region === "history" && lines > 0
+      ? await this.json<{ text?: string; complete?: boolean }>(["read", "--lines", String(lines)], [addressOf(target)])
+      : await screen();
+    // A fullscreen Claude Code (`"tui": "fullscreen"`) draws on the alternate screen and leaves no history, so hc
+    // reports a history read incomplete while the screen alone reads complete (hc 0.1.22). Everything Claude Code
+    // shows, a permission dialog included, is on that screen, so it stands in for the history rather than leaving
+    // the prompt unread.
+    if (region === "history" && lines > 0 && result.complete !== true) result = await screen();
     return { text: stripSidePane(result.text ?? ""), draft: null, complete: result.complete === true };
   }
 
