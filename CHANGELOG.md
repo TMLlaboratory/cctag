@@ -21,6 +21,12 @@ would have to keep. Pin an exact version if that matters to you.
   `hc send` writes, the message can still be sent during that turn. The
   fullscreen composer is also read when each background task adds its own
   status report to the end of the screen.
+- A permission prompt from Claude Code in fullscreen mode (`"tui": "fullscreen"`)
+  on herdr-core now reaches Slack with its buttons. cctag read the prompt with
+  the history above the screen, which a fullscreen program does not leave, so
+  hc reported the read incomplete and Slack showed only a warning to answer at
+  the terminal. When the history read is incomplete, cctag now reads the screen
+  alone.
 
 ## [0.7.0] - 2026-11-30
 
