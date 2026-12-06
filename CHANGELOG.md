@@ -11,6 +11,10 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-07
+
+Spoke only: the Hub and the Hub–Spoke messages are unchanged.
+
 ### Fixed
 
 - cctag can now send a Slack message to Claude Code on herdr-core when it
@@ -528,7 +532,8 @@ actually starts.
 - A permission prompt's quoted context no longer reaches past the rule that
   bounds it, which used to paste unrelated output into the Slack code block.
 
-[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/TMLlaboratory/cctag/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/TMLlaboratory/cctag/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/TMLlaboratory/cctag/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/TMLlaboratory/cctag/compare/v0.6.1...v0.6.2
