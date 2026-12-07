@@ -11,6 +11,11 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-07
+
+Dependency update for both the Hub and the Spoke; no cctag code changed.
+Redeploy the Hub to pick up the `ws` fix.
+
 ### Security
 
 - `ws` is updated to 8.23.1, which fixes memory exhaustion from unbounded
@@ -543,7 +548,8 @@ actually starts.
 - A permission prompt's quoted context no longer reaches past the rule that
   bounds it, which used to paste unrelated output into the Slack code block.
 
-[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/TMLlaboratory/cctag/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/TMLlaboratory/cctag/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/TMLlaboratory/cctag/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/TMLlaboratory/cctag/compare/v0.6.2...v0.6.3
