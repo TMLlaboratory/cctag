@@ -11,6 +11,17 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+### Security
+
+- `ws` is updated to 8.23.1, which fixes memory exhaustion from unbounded
+  automatic pong responses
+  ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)).
+  The Hub accepts WebSocket connections from the internet, so this matters most
+  there. `follow-redirects`, pulled in by the Slack SDK through axios, is
+  updated to 1.16.3
+  ([GHSA-mrwp-f3q8-3g9p](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p)).
+  Both `package-lock.json` and `bun.lock` carry the new versions.
+
 ## [0.7.1] - 2026-12-07
 
 Spoke only: the Hub and the Hub–Spoke messages are unchanged.
