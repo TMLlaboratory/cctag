@@ -14,7 +14,8 @@ export const COMPOSER_BOTTOM_RULE_RE = /^[─━]+$/u;
 // /rename draws the session name into the upper rule only (Claude Code 2.1.291, #28).
 export const NAMED_COMPOSER_TOP_RULE_RE = /^[─━]+ .+ [─━]+$/u;
 const PROMPT = "❯\u00a0";
-const SGR = /\x1b\[[0-9;]*m/g;
+// Colon subparameters only style text: file links are drawn with a dotted underline, `ESC[4:4m` (Claude Code 2.1.337).
+const SGR = /\x1b\[[0-9;:]*m/g;
 const ALTERNATE_SCREEN = /\x1b\[\?(?:47|1047|1049)h/u;
 const ALTERNATE_PAINT = /^\x1b\[\?1049h\x1b\[!p(\x1b\[\?25l)?(?:\x1b\[\?(?:1000|1002|1003|1004|1006|2004|2031)h)*\x1b\[3g(?:\x1b\[\d+G\x1bH)*\x1b\[H/u;
 // Not exactly one 7501 record: each running background task adds its own after the root (Claude Code 2.1.332–2.1.333).
