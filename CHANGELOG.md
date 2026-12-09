@@ -18,6 +18,11 @@ would have to keep. Pin an exact version if that matters to you.
   a file link. Claude Code 2.1.337 draws file links with a colon-form underline
   (`ESC[4:4m`), and cctag took that styling for a control sequence and gave up
   on the whole screen.
+- A message sent from Slack to a fullscreen Claude Code in a herdr-core
+  terminal is no longer refused as an unread screen while the main agent waits
+  for a background subagent. Claude Code then lists the agents (`⏺ main`, `◯ …`)
+  under the footer, set apart by a blank row, and cctag rejected any footer row
+  that was not indented text.
 
 ## [0.7.2] - 2026-12-07
 
