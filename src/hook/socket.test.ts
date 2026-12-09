@@ -82,7 +82,7 @@ test("the Spoke learns when the hook goes away before an answer", async () => {
   const path = join(dir, "hook-a.sock");
   const server = await listening(startHookServer(path, () => holding));
   try {
-    // Claude Code kills the hook process when the prompt is answered at the terminal.
+    // A hook process that goes away before the answer closes its post.
     const hook = createConnection(path);
     await once(hook, "connect");
     hook.write(`${JSON.stringify({ paneId: "hc:t7", input: INPUT })}\n`);
@@ -96,4 +96,37 @@ test("the Spoke learns when the hook goes away before an answer", async () => {
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("each concurrent hook prints only its decision and an expired hook exits with empty stdout", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "hook-"));
+  const requests = new Map<string, (decision: HookDecision | null) => void>();
+  let offers = 0;
+  let ready!: () => void;
+  const allOffered = new Promise<void>(resolve => { ready = resolve; });
+  const servers: Server[] = [];
+  t.after(() => {
+    for (const server of servers) server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (const name of ["paired", "unpaired"]) {
+    servers.push(await listening(startHookServer(join(dir, `hook-${name}.sock`), () => ({
+      offerHookPermission(_pane, input, reply) {
+        if (name === "paired") requests.set(input.tool_name, reply);
+        if (++offers === 6) ready();
+        return name === "paired" ? () => {} : null;
+      },
+    }))));
+  }
+  const run = (tool_name: string) => runPermissionHook(JSON.stringify({ ...INPUT, tool_name }), { HC_TERMINAL_ID: "t7" }, dir);
+  const outputs = Promise.all([run("Bash"), run("AskUserQuestion"), run("ExitPlanMode")]);
+  await allOffered;
+  const answer = { behavior: "allow" as const, updatedInput: { questions: [], answers: { "Fruit?": "Apple, Cherry" } } };
+  requests.get("ExitPlanMode")!({ behavior: "deny", message: "Revise" });
+  requests.get("AskUserQuestion")!(answer);
+  requests.get("Bash")!(null);
+  const [expired, question, plan] = await outputs;
+  assert.equal(expired, "");
+  assert.deepEqual(JSON.parse(question).hookSpecificOutput.decision, answer);
+  assert.deepEqual(JSON.parse(plan).hookSpecificOutput.decision, { behavior: "deny", message: "Revise" });
 });

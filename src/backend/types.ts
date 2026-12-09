@@ -56,6 +56,8 @@ export interface AgentInfo {
   sessionId: string | null;
   transcriptIdentity?: TranscriptIdentity;
   codexRollouts?: readonly CodexRollout[];
+  hcFolderTrust?: boolean;
+  hcBlockedAt?: number;
   hcCodexPromptStamp?: HcCodexPromptStamp;
   cwd: string;
   evidence: StatusEvidence;

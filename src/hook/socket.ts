@@ -1,13 +1,12 @@
-import { chmodSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseHookDecision, parseHookPermissionInput, type HookDecision, type HookPermissionInput } from "./permission.js";
 
 /**
  * One line of JSON each way over a Unix socket: the hook sends
  * `{paneId, input}`, the Spoke answers `{decision}` (null for "not mine") and
- * closes. The hook going away before the answer is itself the signal that the
- * prompt was answered at the terminal.
+ * closes. A hook that goes away before the answer has its post closed.
  */
 const MAX_REQUEST_BYTES = 1 << 20;
 
@@ -39,10 +38,8 @@ export function startHookServer(path: string, handler: () => HookPermissionHandl
       if (replied || onGone) return;
       buffer += chunk;
       const end = buffer.indexOf("\n");
-      if (end < 0) {
-        if (buffer.length > MAX_REQUEST_BYTES) socket.destroy();
-        return;
-      }
+      if (Buffer.byteLength(buffer) > MAX_REQUEST_BYTES) { socket.destroy(); return; }
+      if (end < 0) return;
       let request: unknown;
       try {
         request = JSON.parse(buffer.slice(0, end));
@@ -65,7 +62,8 @@ export function startHookServer(path: string, handler: () => HookPermissionHandl
     });
     socket.on("error", () => {});
   });
-  rmSync(path, { force: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
   server.listen(path, () => chmodSync(path, 0o600));
   return server;
 }

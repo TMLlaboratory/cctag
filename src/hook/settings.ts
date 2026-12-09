@@ -1,0 +1,68 @@
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
+import { isRecord } from "./permission.js";
+
+const marker = " # cctag PermissionRequest";
+
+function quote(path: string): string {
+  return "'" + path.replaceAll("'", "'\\''") + "'";
+}
+
+export function hookCommand(execPath: string, entry?: string): string {
+  const args = [execPath, ...(entry ? [entry] : [])].map(path => quote(resolve(path)));
+  return `exec ${args.join(" ")} hook${marker}`;
+}
+
+function isCctagHook(value: unknown): boolean {
+  if (!isRecord(value) || value.type !== "command" || typeof value.command !== "string") return false;
+  return value.command.endsWith(marker) || /^(?:cctag-spoke|\/[^\s;&|]*\/cctag-spoke|node \/[^\s;&|]*\/dist\/spoke\/index\.js) hook$/u.test(value.command);
+}
+
+function targetPath(path: string): string {
+  const visited = new Set<string>();
+  while (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    if (visited.has(path)) throw new Error(`settings symlink loop at ${path}`);
+    visited.add(path);
+    path = resolve(dirname(path), readlinkSync(path));
+  }
+  return path;
+}
+
+export function configureHook(configDir: string, command: string | null): void {
+  const path = targetPath(join(configDir, "settings.json"));
+  const stat = statSync(path, { throwIfNoEntry: false });
+  const raw = stat ? readFileSync(path, "utf8") : "{}";
+  let settings: unknown;
+  try {
+    settings = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`${path} is not valid JSON, so it was left unchanged: ${error instanceof Error ? error.message : error}`);
+  }
+  if (!isRecord(settings)) throw new Error(`Expected an object in ${path}`);
+  const hooks = settings.hooks === undefined ? {} : settings.hooks;
+  if (!isRecord(hooks)) throw new Error(`Expected hooks to be an object in ${path}`);
+  const groups = hooks.PermissionRequest === undefined ? [] : hooks.PermissionRequest;
+  if (!Array.isArray(groups)) throw new Error(`Expected hooks.PermissionRequest to be an array in ${path}`);
+  const next = groups.flatMap(group => {
+    if (!isRecord(group) || !Array.isArray(group.hooks)) return [group];
+    const other = group.hooks.filter(hook => !isCctagHook(hook));
+    if (other.length === group.hooks.length) return [group];
+    return other.length ? [{ ...group, hooks: other }] : [];
+  });
+  if (command) next.push({ hooks: [{ type: "command", command, timeout: 86400 }] });
+  if (stat && JSON.stringify(next) === JSON.stringify(groups)) return;
+  if (next.length) hooks.PermissionRequest = next;
+  else delete hooks.PermissionRequest;
+  if (settings.hooks !== undefined || next.length) settings.hooks = hooks;
+
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = join(dirname(path), `.cctag-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    if (stat) chmodSync(temp, stat.mode & 0o7777);
+    renameSync(temp, path);
+  } finally {
+    if (lstatSync(temp, { throwIfNoEntry: false })) unlinkSync(temp);
+  }
+}

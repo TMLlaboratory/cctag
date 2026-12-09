@@ -13,7 +13,7 @@ import { claudeDriver } from "../agents/claude/driver.js";
 import { codexDriver, HC_CODEX_SHARED_SERVER_NOTICE, parseVerifiedHcCodexPrompt } from "../agents/codex/driver.js";
 import { submitRefusedText } from "./submit-notice.js";
 import { stripSidePane } from "./side-pane.js";
-import { HcBackend, HC_TYPED_TEXT_UNSUPPORTED, HC_UNSUPPORTED_AGENTS_NOTICE, type HcBackendOptions } from "./herdr-core.js";
+import { HcBackend, HC_UNSUPPORTED_AGENTS_NOTICE, type HcBackendOptions } from "./herdr-core.js";
 import { createTerminals, type SubmitContext, type Terminals } from "./index.js";
 import type { VerifiedPrompt } from "./prompt.js";
 import { BackendUnavailable, CoreNotRunning, ExpectationLost, SubmitRefused, WriteOutcomeUnknown, type AgentRef } from "./types.js";
@@ -747,58 +747,16 @@ test("the captured hc screens parse as a question and a plan approval", () => {
   assert.equal(claudeDriver.parseBlockedPane(PLAN_SCREEN.text).kind, "permission");
 });
 
-test("an answer checks the prompt is still on screen, then presses keys by hc's key names", async () => {
+test("ordinary Claude dialog answers cannot read the screen, send keys, or paste feedback", async () => {
   await withCore([CLAUDE], { screens: [QUESTION_SCREEN.text] }, async (backend, fake) => {
-    const prompt = verified(stripSidePane(QUESTION_SCREEN.text));
-    const channel = backend.openAnswer(ref("t1"), prompt);
-    await channel.move("Down", 2);
-    await channel.digit(1, false);
-    await channel.confirm("Amber");
-    assert.deepEqual(writes(fake), [
-      ["keys", "--json", "--", "t1", "down", "down"],
-      ["keys", "--json", "--", "t1", "1"],
-      ["keys", "--json", "--", "t1", "enter"],
-    ]);
-    assert.deepEqual(fake.calls().map(({ args }) => args[0]), ["get", "read", "get", "keys", "get", "keys", "get", "keys"]);
-    assert.deepEqual(fake.calls()[1]?.args, ["read", "--json", "--", "t1"]);
-  });
-});
-
-test("typed text is pasted together with its Enter, and nothing else may follow it", async () => {
-  await withCore([CLAUDE], { screens: [QUESTION_SCREEN.text] }, async (backend, fake) => {
-    const prompt = verified(stripSidePane(QUESTION_SCREEN.text));
-    const channel = backend.openAnswer(ref("t1"), prompt);
-    await channel.move("Down", 2);
-    await channel.text("Cが好き");
-    await channel.confirm("Cが好き");
-    assert.deepEqual(
-      writes(fake),
-      [
-        ["keys", "--json", "--", "t1", "down", "down"],
-        ["send", "--force", "--json", "--", "t1", "Cが好き"],
-      ],
-    );
-  });
-  await withCore([CLAUDE], { screens: [QUESTION_SCREEN.text] }, async (backend, fake) => {
-    const channel = backend.openAnswer(ref("t1"), verified(stripSidePane(QUESTION_SCREEN.text)));
-    await channel.text("1,3");
-    await assert.rejects(channel.move("Down", 1), (err: unknown) => err instanceof ExpectationLost && err.userMessage === HC_TYPED_TEXT_UNSUPPORTED);
-    assert.deepEqual(fake.calls(), [], "nothing was written");
-  });
-});
-
-test("an answer is refused when the prompt on screen is no longer the verified one", async () => {
-  await withCore([CLAUDE], { screens: [PLAN_SCREEN.text] }, async (backend, fake) => {
-    const channel = backend.openAnswer(ref("t1"), verified(stripSidePane(QUESTION_SCREEN.text)));
-    await assert.rejects(channel.digit(1), ExpectationLost);
-    assert.deepEqual(writes(fake), []);
-  });
-});
-
-test("a matching prompt on an incomplete visible screen authorizes no input", async () => {
-  await withCore([CLAUDE], { screens: [PLAN_SCREEN.text], incomplete: true }, async (backend, fake) => {
-    await assert.rejects(backend.openAnswer(ref("t1"), verified(PLAN_SCREEN.text)).digit(1), /screen is incomplete/);
-    assert.deepEqual(fake.calls().map(({ args }) => args[0]), ["get", "read"]);
+    for (const screen of [QUESTION_SCREEN.text, PLAN_SCREEN.text]) {
+      const channel = backend.openAnswer(ref("t1"), verified(stripSidePane(screen)));
+      await assert.rejects(channel.digit(1), ExpectationLost);
+      await assert.rejects(async () => channel.move("Down", 2), ExpectationLost);
+      await assert.rejects(async () => channel.text("feedback"), ExpectationLost);
+      await assert.rejects(async () => channel.confirm("feedback"), ExpectationLost);
+    }
+    assert.deepEqual(fake.calls(), []);
   });
 });
 
@@ -824,47 +782,10 @@ test("a replaced Claude foreground or session refuses submit, answers, and Shift
         const stale = (error: unknown) => error instanceof ExpectationLost && notice.test(error.userMessage ?? "");
         await assert.rejects(backend.submit(agent.ref, "/model", CTX), (error: unknown) =>
           error instanceof SubmitRefused && error.reason === (notice.source.includes("切り替わりました") ? "agent-changed" : "agent-unverified") && notice.test(error.message));
-        await assert.rejects(backend.openAnswer(agent.ref, verified(PLAN_SCREEN.text)).digit(1), stale);
+        await assert.rejects(backend.openAnswer(agent.ref, verified(MODEL_SWITCH.text), "claude-model-switch").digit(1), stale);
         await assert.rejects(backend.openComposer(agent.ref, claudeDriver).backTab(), stale);
         assert.deepEqual(writes(fake), []);
       });
-    });
-  }
-});
-
-test("an answer rechecks the blocked state after reading the prompt", async () => {
-  await withCore([CLAUDE], { screens: [PLAN_SCREEN.text] }, async (backend, fake) => {
-    const prompt = verified(PLAN_SCREEN.text);
-    const driver = {
-      ...claudeDriver,
-      parseBlockedPane(text: string) {
-        fake.setTerminal({ status: "idle" });
-        return claudeDriver.parseBlockedPane(text);
-      },
-    };
-    await assert.rejects(backend.openAnswer(ref("t1"), { ...prompt, driver }).digit(1), /入力待ち状態が変わりました/);
-    assert.deepEqual(fake.calls().map(({ args }) => args[0]), ["get", "read", "get"]);
-    await assert.rejects(backend.openAnswer(ref("t1"), prompt).digit(1), /入力待ち状態が変わりました/);
-    assert.deepEqual(fake.calls().map(({ args }) => args[0]), ["get", "read", "get", "get"]);
-  });
-});
-
-test("a compound answer rechecks the session and blocked state before a forced send", async () => {
-  for (const change of ["session", "status"]) {
-    await withCore([CLAUDE], { screens: [PLAN_SCREEN.text] }, async (backend, fake) => {
-      const answer = backend.openAnswer(ref("t1"), verified(PLAN_SCREEN.text));
-      await answer.digit(3, false);
-      await answer.text("feedback");
-      if (change === "status") {
-        fake.setTerminal({ status: "idle" });
-      } else {
-        writeFileSync(join(fake.sessionsDir, "101.json"), JSON.stringify({
-          pid: 101, sessionId: "session-101", cwd: "/repo/t1", startedAt: 102_000,
-        }));
-      }
-      await assert.rejects(answer.confirm("Tell Claude what to change"),
-        change === "status" ? /入力待ち状態が変わりました/ : /セッションが切り替わりました/);
-      assert.deepEqual(fake.calls().map(({ args }) => args[0]), ["get", "read", "get", "keys", "get"]);
     });
   }
 });
@@ -961,41 +882,6 @@ test("a model confirmation refuses if its observed done state changes during the
     };
     await assert.rejects(backend.openAnswer(ref("t1"), { ...prompt, driver }, "claude-model-switch").digit(1), /入力待ち状態が変わりました/);
     assert.deepEqual(fake.calls().map(({ args }) => args[0]), ["get", "read", "get"]);
-  });
-});
-
-test("a multi-select free-text answer on herdr-core is refused before any key is sent", async () => {
-  const writes: string[] = [];
-  const record = (name: string) => async () => {
-    writes.push(name);
-  };
-  const channel = {
-    digit: record("digit"),
-    text: record("text"),
-    move: record("move"),
-    confirm: record("confirm"),
-    complete: () => writes.push("complete"),
-  };
-  const info = { header: "Q", question: "Which?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] };
-  await assert.rejects(
-    claudeDriver.answerQuestionFreeText!({} as never, channel, ref("t1"), info as never, "A and B", new AbortController().signal),
-    (err: unknown) => err instanceof ExpectationLost && /複数選択/.test(err.userMessage ?? ""),
-  );
-  assert.deepEqual(writes, []);
-});
-
-test("plan feedback moves to the option, then pastes the feedback with its Enter", async () => {
-  await withCore([CLAUDE], { screens: [PLAN_SCREEN.text] }, async (backend, fake) => {
-    const prompt = verified(PLAN_SCREEN.text);
-    const channel = backend.openAnswer(ref("t1"), prompt);
-    await claudeDriver.answerPlanFeedback!(channel, 3, "改行1つだけにして");
-    assert.deepEqual(
-      writes(fake),
-      [
-        ["keys", "--json", "--", "t1", "3"],
-        ["send", "--force", "--json", "--", "t1", "改行1つだけにして"],
-      ],
-    );
   });
 });
 

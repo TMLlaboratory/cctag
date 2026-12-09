@@ -52,8 +52,6 @@ const HC_CLAUDE_UNVERIFIED = "herdr-core の前景で Claude Code を確認で�
 const HC_CLAUDE_CHANGED = "herdr-core の Claude Code セッションが切り替わりました。端末の状態を確認してください。";
 const HC_CODEX_CHANGED = "herdr-core の前景で同じ Codex プロセスを確認できませんでした。端末の状態を確認してください。";
 const HC_BLOCKED_CHANGED = "herdr-core の入力待ち状態が変わりました。端末の状態を確認してください。";
-export const HC_TYPED_TEXT_UNSUPPORTED =
-  "herdr-core では、文字を入力したまま送信せずに次の操作へ進めないため、この回答は送れません。端末で答えてください。";
 export const HC_UNSUPPORTED_AGENTS_NOTICE =
   "herdr-core 上の Claude Code・Codex 以外のエージェント（omp など）には、まだ接続できません。";
 
@@ -68,7 +66,7 @@ interface HcTerminal {
   rows?: number;
   screen?: string;
   foreground?: { argv?: string[]; pid?: number; cwd?: string; name?: string } | null;
-  status?: { app?: string | null; state?: string | null; kind?: string | null } | null;
+  status?: { app?: string | null; state?: string | null; kind?: string | null; msg?: string | null } | null;
   /** The program's non-root status records by id; Claude Code reports one per background task. */
   records?: Record<string, { state?: string | null } | null> | null;
   turn?: number;
@@ -301,6 +299,9 @@ export class HcBackend implements Terminals {
       agent: "claude",
       sessionId: session.sessionId,
       cwd: session.cwd,
+      ...(terminal.status?.state === "blocked" && {
+        hcBlockedAt: terminal.status_ms, hcFolderTrust: terminal.status.msg === "trust this folder",
+      }),
       evidence: { kind: "classified", status: normalizeStatus(terminal.status?.state) },
       terminalTitle: terminal.title?.trim() || null,
       terminalId: terminal.address,
@@ -531,110 +532,40 @@ export class HcBackend implements Terminals {
   }
 
   openAnswer(ref: AgentRef, prompt: VerifiedPrompt, purpose?: "claude-model-switch"): AnswerChannel {
-    return this.createAnswerChannel(ref, prompt, purpose === "claude-model-switch");
+    const refused = () => { throw new ExpectationLost(HC_BLOCKED_CHANGED, HC_BLOCKED_CHANGED); };
+    let used = false;
+    return {
+      digit: async (n, terminal = prompt.form === "digit-confirms") => {
+        if (used || !terminal || !Number.isInteger(n) || n < 1 || n > 9) return refused();
+        used = true;
+        if (prompt.driver.kind === "codex") {
+          const context = prompt.hcCodex;
+          if (!context || context.ref.pid !== ref.pid || context.ref.processStartedAt !== ref.processStartedAt) return refused();
+          const snapshot = await this.read(ref.target, 0, "screen", context);
+          const current = prompt.driver.parseBlockedPane(snapshot.text, "herdr-core");
+          if ((current.kind !== "question" && current.kind !== "permission") ||
+              current.kind !== snapshot.hcCodexPromptKind || current.verified.fingerprint !== prompt.fingerprint) return refused();
+        } else {
+          if (purpose !== "claude-model-switch") return refused();
+          if (n !== 1) throw new ExpectationLost("only the affirmative model-switch digit is allowed");
+          const before = await this.assertWritable(ref, prompt.driver);
+          const status = before.status?.state;
+          if (status !== "done" && status !== "blocked") return refused();
+          const snapshot = await this.read(ref.target, 0, "screen");
+          if (!snapshot.complete) return refused();
+          const current = prompt.driver.parseBlockedPane(snapshot.text, "herdr-core");
+          if (current.kind !== "permission" || !isClaudeModelSwitchConfirmation(current) ||
+              current.verified.fingerprint !== prompt.fingerprint) return refused();
+          if ((await this.assertWritable(ref, prompt.driver)).status?.state !== status) return refused();
+        }
+        await this.json(["keys"], [addressOf(ref.target), String(n)]);
+      },
+      text: refused, move: refused, confirm: refused, complete: refused,
+    };
   }
 
   openModelAnswer(_ref: AgentRef, _prompt: VerifiedModelMenuPrompt): ModelAnswerChannel {
     throw new ExpectationLost("Codex model changes require the terminal");
-  }
-
-  /**
-   * hc cannot paste arbitrary text without pressing Enter, so `text()`
-   * holds the value and the following `confirm()`
-   * pastes it with Enter through `hc send --force`. Anything else after
-   * `text()` would need the text typed but not submitted, and is refused.
-   */
-  private createAnswerChannel(ref: AgentRef, prompt: VerifiedPrompt, modelSwitch = false): AnswerChannel {
-    const address = addressOf(ref.target);
-    let firstWrite = true;
-    let active = true;
-    let answerStatus: "blocked" | "done" = "blocked";
-    let pendingText: string | null = null;
-    const assertFingerprint = async (modelConfirmation: boolean): Promise<void> => {
-      const before = await this.assertWritable(ref, prompt.driver);
-      answerStatus = modelConfirmation && before.status?.state === "done" ? "done" : "blocked";
-      if (before.status?.state !== answerStatus) throw new ExpectationLost(HC_BLOCKED_CHANGED, HC_BLOCKED_CHANGED);
-      const snapshot = await this.read(ref.target, 0, "screen");
-      if (!snapshot.complete) throw new ExpectationLost("the verified prompt screen is incomplete");
-      const current = prompt.driver.parseBlockedPane(snapshot.text, "herdr-core");
-      if ((current.kind !== "question" && current.kind !== "permission") || current.verified.fingerprint !== prompt.fingerprint) {
-        throw new ExpectationLost("the verified prompt is no longer on screen");
-      }
-      if (modelConfirmation && !isClaudeModelSwitchConfirmation(current)) {
-        throw new ExpectationLost(HC_BLOCKED_CHANGED, HC_BLOCKED_CHANGED);
-      }
-    };
-    const assertActive = (): void => {
-      if (!active) throw new ExpectationLost("the answer channel is already complete");
-    };
-    const assertNoPendingText = (): void => {
-      if (pendingText !== null) {
-        throw new ExpectationLost("herdr-core cannot type text without submitting it", HC_TYPED_TEXT_UNSUPPORTED);
-      }
-    };
-    const write = async (action: () => Promise<void>, terminal = false, modelConfirmation = false): Promise<void> => {
-      assertActive();
-      if (modelSwitch && !modelConfirmation) throw new ExpectationLost("only the affirmative model-switch digit is allowed");
-      if (prompt.driver.kind === "codex") throw new ExpectationLost(HC_BLOCKED_CHANGED, HC_BLOCKED_CHANGED);
-      if (firstWrite) await assertFingerprint(modelConfirmation);
-      const current = await this.assertWritable(ref, prompt.driver);
-      if (current.status?.state !== answerStatus) throw new ExpectationLost(HC_BLOCKED_CHANGED, HC_BLOCKED_CHANGED);
-      await action();
-      firstWrite = false;
-      if (terminal) active = false;
-    };
-    const keys = (...names: string[]) => async () => {
-      await this.json(["keys"], [address, ...names]);
-    };
-
-    return {
-      digit: async (n, terminal = prompt.form === "digit-confirms") => {
-        assertNoPendingText();
-        if (prompt.driver.kind === "codex") {
-          assertActive();
-          const context = prompt.hcCodex;
-          if (!context || context.ref.pid !== ref.pid || context.ref.processStartedAt !== ref.processStartedAt ||
-              !terminal || !Number.isInteger(n) || n < 1 || n > 9) {
-            throw new ExpectationLost(HC_BLOCKED_CHANGED, HC_BLOCKED_CHANGED);
-          }
-          const snapshot = await this.read(ref.target, 0, "screen", context);
-          const current = prompt.driver.parseBlockedPane(snapshot.text, "herdr-core");
-          if ((current.kind !== "question" && current.kind !== "permission") ||
-              current.kind !== snapshot.hcCodexPromptKind || current.verified.fingerprint !== prompt.fingerprint) {
-            throw new ExpectationLost(HC_BLOCKED_CHANGED, HC_BLOCKED_CHANGED);
-          }
-          active = false;
-          await keys(String(n))();
-          return;
-        }
-        return write(keys(String(n)), terminal, modelSwitch && n === 1 && terminal);
-      },
-      text: async (value) => {
-        assertActive();
-        assertNoPendingText();
-        pendingText = value;
-      },
-      move: async (direction, count) => {
-        assertActive();
-        assertNoPendingText();
-        if (count <= 0) return;
-        await write(keys(...Array(count).fill(direction === "Up" ? "up" : "down")));
-      },
-      confirm: (_expectedLabel, terminal = true) => {
-        const text = pendingText;
-        pendingText = null;
-        if (text === null) return write(keys("enter"), terminal);
-        return write(async () => {
-          await this.json(["send", "--force"], [address, text]);
-        }, terminal);
-      },
-      complete: () => {
-        assertActive();
-        assertNoPendingText();
-        if (firstWrite) throw new ExpectationLost("an answer channel cannot complete before its first write");
-        active = false;
-      },
-    };
   }
 
   openBlind(_ref: AgentRef, _prompt: BlindPermissionPrompt): BlindChannel {

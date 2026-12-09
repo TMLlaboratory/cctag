@@ -119,10 +119,10 @@ export class BackgroundWatcher {
   constructor(
     private readonly backend: BackendName,
     private readonly terminals: Terminals,
-    private readonly pairingStore: PairingStore,
+    private readonly pairingStore: Pick<PairingStore, "list" | "remove">,
     private readonly turnEngine: TurnEngine,
     private readonly notifier: Notifier,
-    private readonly intervalMs = 7_000,
+    private readonly intervalMs = backend === "herdr-core" ? 1_000 : 7_000,
     /** Overridable for tests only — production always wants AGENTLESS_GRACE_MS. */
     private readonly agentlessGraceMs = AGENTLESS_GRACE_MS,
     /** Test barrier for appends between the captured EOF and its lifecycle read. */
@@ -212,6 +212,7 @@ export class BackgroundWatcher {
     }
 
     const agent = await this.terminals.get(pairing.paneId);
+    if (this.backend === "herdr-core") this.turnEngine.hookDialogs.observe(pairing, agent);
     if (!agent) {
       // "No agent" is not "no pane". Quitting the CLI to restart it in the same
       // pane leaves a shell prompt: get returns null while exists still returns
@@ -493,7 +494,7 @@ export class BackgroundWatcher {
         settle: state.settle,
         boundaries,
         previousStatus: state.lastStatus,
-        readScreen: async () => {
+        readScreen: agent.backend === "herdr-core" && driver.kind === "claude" ? undefined : async () => {
           const snapshot = await this.terminals.read(agent.ref.target, 40, "screen");
           return {
             snapshot,

@@ -331,6 +331,28 @@ function buttonLabel(num: number, label: string): string {
   return `${num}. ${head}`.slice(0, 75);
 }
 
+/**
+ * A reply that is nothing but option numbers, as 0-based indices — or null when
+ * it is anything else.
+ *
+ * Full-width commas and the Japanese enumeration comma are accepted because a
+ * reply typed on a Japanese keyboard uses them. A single number counts: picking
+ * one option out of a multi-select list is an ordinary thing to want.
+ *
+ * Returns null for a duplicate, since toggling the same box twice would turn it
+ * back off — better to pass "1,1" through as text than to submit nothing.
+ */
+export function optionNumbersIn(text: string, info: AskUserQuestionPaneInfo): number[] | null {
+  if (!info.multiSelect) return null;
+  const trimmed = text.trim();
+  if (!/^\d+(?:\s*[,、，]\s*\d+)*$/.test(trimmed)) return null;
+  const nums = trimmed.split(/[,、，]/).map((t) => Number(t.trim()));
+  if (nums.some((n) => !Number.isInteger(n) || n < 1 || n > info.options.length)) return null;
+  const indices = nums.map((n) => n - 1);
+  if (new Set(indices).size !== indices.length) return null;
+  return indices;
+}
+
 export function askUserQuestionAnsweredText(header: string, answer: string, actor?: string): string {
   return `✅ *${header}* → ${answer}${actor ? `（${actor}）` : ""}`;
 }
@@ -342,6 +364,19 @@ interface PermButtonValue {
   n: string;
 }
 
+export function permissionActions(paneId: string, promptId: number, choices: PermissionMenu["choices"]) {
+  return {
+    type: "actions",
+    elements: choices.slice(0, 5).map(c => ({
+      type: "button",
+      text: { type: "plain_text", text: (c.num === "no" ? c.label : `${c.num}. ${c.label}`).slice(0, 75) },
+      style: c.num === "1" ? "primary" : c.num === "no" || isRefusalLabel(c.label) ? "danger" : undefined,
+      value: JSON.stringify({ k: "perm", t: paneId, p: promptId, n: c.num } satisfies PermButtonValue),
+      action_id: `perm_choice_${c.num}`,
+    })),
+  };
+}
+
 export function permissionBlocks(paneId: string, promptId: number, menu: PermissionMenu, headerOverride?: string) {
   const danger = isDangerousSnippet(menu.snippet);
   const header = headerOverride ?? (danger ? "🚨 許可リクエスト（危険な可能性）" : "⚠️ 許可リクエスト");
@@ -351,16 +386,7 @@ export function permissionBlocks(paneId: string, promptId: number, menu: Permiss
       type: "section",
       text: { type: "plain_text", text, emoji: false },
     })),
-    {
-      type: "actions",
-      elements: menu.choices.slice(0, 5).map((c) => ({
-        type: "button",
-        text: { type: "plain_text", text: `${c.num}. ${c.label}`.slice(0, 75) },
-        style: c.num === "1" ? "primary" : isRefusalLabel(c.label) ? "danger" : undefined,
-        value: JSON.stringify({ k: "perm", t: paneId, p: promptId, n: c.num } satisfies PermButtonValue),
-        action_id: `perm_choice_${c.num}`,
-      })),
-    },
+    permissionActions(paneId, promptId, menu.choices),
   ];
   return blocks;
 }

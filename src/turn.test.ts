@@ -1744,62 +1744,28 @@ test("an unparseable prompt does not blind the check for every prompt after it",
   }
 });
 
-test("herdr-core unreadable approvals direct the user to the terminal without actions", async (t) => {
-  for (const [name, text, complete] of [
-    ["unparseable", "approval without choices", true],
-    ["incomplete", PERMISSION_PANE, false],
-  ] as const) {
-    await t.test(name, async () => {
-      const pairing = { ...fakePairing(), paneId: "hc:t1" };
-      const agent = fakeAgent("blocked", "herdr-core");
-      agent.ref = { target: pairing.paneId, pid: 101, processStartedAt: 123, sessionId: "s1" };
-      const { notifier, posts, postedBlocks } = fakeNotifier();
-      const backend = fakeBackend(() => "blocked", undefined, {
-        async get() { return agent; },
-        async read() { return { text, draft: null, complete }; },
-        openBlind() { assert.fail("a stale click reached the blind channel"); },
-      }, "herdr-core");
-      const engine = engineFor(backend, notifier, 600_000);
-      try {
-        assert.ok(await adopt(engine, pairing, "herdr-core", agent.ref));
-        await sleep(100);
-        assert.match(posts[1] ?? "", /ターミナルで回答してください/);
-        assert.deepEqual(postedBlocks[1], []);
-        assert.deepEqual(await engine.answerPermissionButton(pairing.paneId, 1, "y", pairing.key), {
-          ok: false, reason: "not-pending",
-        });
-      } finally {
-        engine.abortAll();
-      }
-    });
-  }
-});
-
 test("herdr-core closes the old turn and removes actions when its Claude identity changes", async () => {
   const pairing = { ...fakePairing(), paneId: "hc:t1" };
   const oldRef = { target: pairing.paneId, pid: 101, processStartedAt: 123, sessionId: "s1" };
   const agent = fakeAgent("blocked", "herdr-core");
   agent.ref = oldRef;
   const { notifier, posts, postedBlocks, updates } = fakeNotifier();
-  let reads = 0;
   const backend = fakeBackend(() => "blocked", undefined, {
     async get() { return agent; },
-    async read() {
-      return { text: permissionPane(`printf %s ${++reads}`), draft: null, complete: true };
-    },
+    async read() { assert.fail("read a Claude dialog"); },
     openAnswer() { assert.fail("an old prompt reached the answer channel"); },
   }, "herdr-core");
-  const engine = engineFor(backend, notifier, 600_000);
+  const engine = new TurnEngine(backend, notifier, { pollIntervalMs: 5, turnTimeoutMs: 600_000, limits: { maxFileBytes: 1, maxFileCount: 1 } }, { list: () => [pairing] });
   try {
     assert.ok(await adopt(engine, pairing, "herdr-core", oldRef));
-    await sleep(100);
+    engine.offerHookPermission(pairing.paneId, HOOKED_MKDIR, () => {});
+    await waitFor(() => !!promptIdInButtonBlock(postedBlocks));
     const promptId = promptIdInButtonBlock(postedBlocks[1]);
     assert.ok(promptId);
     agent.ref = { ...oldRef, pid: 202, processStartedAt: 456 };
-    await sleep(5_200);
-    assert.equal(reads, 1, "the replacement session's prompt must not be read by the old turn");
+    await waitFor(() => !engine.isBusy(pairing.paneId));
     assert.ok(posts.some((text) => text.includes("ターンを終了しました")));
-    assert.ok(updates.some(({ text, blocks }) => text.includes("この確認は終了しました") && blocks.length === 0));
+    assert.ok(updates.some(({ text, blocks }) => text.includes("期限切れ") && blocks.length === 0));
     assert.equal(engine.isBusy(pairing.paneId), false);
     assert.deepEqual(await engine.answerPermissionButton(pairing.paneId, promptId, "1", pairing.key), {
       ok: false, reason: "not-pending",
@@ -2969,76 +2935,176 @@ async function waitFor(check: () => boolean): Promise<void> {
   assert.ok(check(), "timed out waiting");
 }
 
-test("a hooked permission request is posted instead of the screen, and its button answers the hook", async () => {
-  const { notifier, posts, postedBlocks } = fakeNotifier();
-  let digits = 0;
-  const engine = engineFor(
-    fakeBackend(() => "blocked", () => PERMISSION_PANE, {
-      openAnswer: () => fakeAnswerChannel({ digit: async () => { digits += 1; } }),
-    }),
-    notifier,
-    60_000,
-  );
-  const replies: Array<HookDecision | null> = [];
-  assert.ok(engine.offerHookPermission(PANE, HOOKED_MKDIR, (d) => replies.push(d)));
+function hookTerminal() {
+  const pairing = { ...fakePairing(), paneId: "hc:t1" };
+  const agent = fakeAgent("blocked", "herdr-core");
+  agent.ref = { ...agent.ref, target: pairing.paneId, sessionId: agent.sessionId };
+  const log = fakeNotifier();
+  let screenReads = 0;
+  const backend = fakeBackend(() => "blocked", undefined, {
+    async get() { return agent; },
+    async read() { screenReads++; throw Error("read a Claude dialog"); },
+    openAnswer() { assert.fail("opened a key channel"); },
+  }, "herdr-core");
+  const engine = new TurnEngine(backend, log.notifier, {
+    turnTimeoutMs: 60_000, pollIntervalMs: 10, limits: { maxFileCount: 1, maxFileBytes: 1024 },
+  }, { list: () => [pairing] });
+  return { ...log, engine, agent, pairing, pane: pairing.paneId, key: pairing.key, screenReads: () => screenReads };
+}
+
+test("overlapping agents settle their own hooks, disable stale buttons, and expire only outstanding requests", async () => {
+  const { engine, agent, pairing, pane, key, posts, postedBlocks, updates, screenReads } = hookTerminal();
+  const replies: Array<[string, HookDecision | null]> = [];
   try {
-    await adopt(engine, fakePairing());
-    await waitFor(() => posts.some((p) => p.includes("許可リクエスト")));
-    assert.match(JSON.stringify(postedBlocks.at(-1)), /mkdir from-hook/);
-    assert.doesNotMatch(JSON.stringify(postedBlocks), /rm -rf build/);
-
-    const answer = await engine.answerPermissionButton(PANE, promptIdFromPostedBlocks(postedBlocks), "1", fakePairing().key);
-    assert.deepEqual(answer, { ok: true });
-    assert.deepEqual(replies, [{ behavior: "allow" }]);
-    assert.equal(digits, 0, "nothing is typed into the terminal");
-  } finally {
-    engine.abortAll();
-  }
-});
-
-test("a hooked prompt answered at the terminal is marked so, and its button no longer answers", async () => {
-  const { notifier, posts, postedBlocks, updates } = fakeNotifier();
-  const engine = engineFor(fakeHerdr(() => "blocked"), notifier, 60_000);
-  const replies: Array<HookDecision | null> = [];
-  const gone = engine.offerHookPermission(PANE, HOOKED_MKDIR, (d) => replies.push(d));
-  assert.ok(gone);
-  try {
-    await adopt(engine, fakePairing());
-    await waitFor(() => posts.some((p) => p.includes("許可リクエスト")));
-
+    assert.equal(engine.offerHookPermission("hc:other", HOOKED_MKDIR, () => {}), null);
+    const gone = engine.offerHookPermission(pane, HOOKED_MKDIR, d => replies.push(["first", d]));
+    assert.ok(gone);
+    await adopt(engine, pairing, "herdr-core", agent.ref);
+    const sub = { ...HOOKED_MKDIR, agent_id: "a1", agent_type: "explorer" };
+    engine.offerHookPermission(pane, sub, d => replies.push(["second", d]));
+    engine.offerHookPermission(pane, { ...sub, agent_id: "a2", agent_type: "builder" }, d => replies.push(["third", d]));
+    await waitFor(() => postedBlocks.filter(b => promptIdInButtonBlock(b)).length === 3);
+    const ids = postedBlocks.map(b => promptIdInButtonBlock(b)).filter((id): id is number => id !== undefined);
+    assert.match(JSON.stringify(postedBlocks), /builder/);
+    assert.equal((await engine.answerPermissionButton(pane, ids[1], "1", undefined)).ok, false);
+    assert.equal((await engine.answerPermissionButton(pane, ids[1], "1", key)).ok, true);
+    assert.deepEqual(replies, [["second", { behavior: "allow" }]]);
     gone();
-    await waitFor(() => updates.some((u) => u.text.includes("ターミナル側で回答済み")));
-    const answer = await engine.answerPermissionButton(PANE, promptIdFromPostedBlocks(postedBlocks), "1", fakePairing().key);
-    assert.equal(answer.ok, false);
-    assert.deepEqual(replies, []);
-  } finally {
-    engine.abortAll();
-  }
+    agent.evidence = { kind: "classified", status: "working" };
+    await waitFor(() => updates.some(u => u.text.includes("期限切れ")));
+    assert.equal((await engine.answerPermissionButton(pane, ids[0], "1", key)).ok, false);
+    assert.equal((await engine.answerPermissionButton(pane, ids[2], "1", key)).ok, false);
+    assert.deepEqual(replies, [["second", { behavior: "allow" }], ["third", null]]);
+    assert.deepEqual(updates.filter(u => /端末で回答済み|期限切れ/u.test(u.text)).map(u => u.blocks), [[], []]);
+    assert.equal(posts.some(p => p.includes("hookが入っていない")), false);
+    agent.evidence = { kind: "classified", status: "done" };
+    await sleep(40);
+    assert.equal(screenReads(), 0);
+  } finally { engine.abortAll(); }
 });
 
-test("a hook from another Claude Code session is released, and the prompt is read from the screen", async () => {
-  const { notifier, postedBlocks } = fakeNotifier();
-  const engine = engineFor(fakeHerdr(() => "blocked"), notifier, 60_000);
-  const replies: Array<HookDecision | null> = [];
-  assert.ok(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, session_id: "s2" }, (d) => replies.push(d)));
+test("a missing hook is announced once after two seconds and folder trust has its own notice", t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const { engine, agent, pane, pairing, posts, screenReads } = hookTerminal();
+  return (async () => {
+    try {
+      agent.hcBlockedAt = Date.now();
+      engine.hookDialogs.observe(pairing, agent);
+      t.mock.timers.tick(1999);
+      await Promise.resolve();
+      assert.deepEqual(posts, []);
+      t.mock.timers.tick(1);
+      await Promise.resolve();
+      assert.match(posts[0], /hookが入っていないため、端末で回答/);
+      engine.hookDialogs.observe(pairing, agent);
+      t.mock.timers.tick(10_000);
+      await Promise.resolve();
+      assert.equal(posts.length, 1);
+      engine.hookDialogs.observe(pairing, { ...agent, evidence: { kind: "classified", status: "done" } });
+      engine.hookDialogs.observe(pairing, { ...agent, hcFolderTrust: true });
+      t.mock.timers.tick(2000);
+      await Promise.resolve();
+      assert.match(posts[1], /フォルダの信頼/);
+      assert.equal(posts.length, 2);
+      assert.equal(screenReads(), 0);
+      assert.equal((await engine.answerPermissionButton(pane, 123, "y", pairing.key)).ok, false);
+    } finally { engine.abortAll(); }
+  })();
+});
+
+test("a hook arriving during the grace period cancels the notice, including after Slack answers", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const { engine, agent, pane, pairing, posts, postedBlocks, updates } = hookTerminal();
   try {
-    await adopt(engine, fakePairing());
-    await waitFor(() => JSON.stringify(postedBlocks).includes("rm -rf build/"));
-    assert.deepEqual(replies, [null]);
-  } finally {
-    engine.abortAll();
-  }
+    engine.hookDialogs.observe(pairing, agent);
+    t.mock.timers.tick(1900);
+    engine.offerHookPermission(pane, HOOKED_MKDIR, () => {});
+    await Promise.resolve();
+    assert.ok((await engine.answerPermissionButton(pane, promptIdFromPostedBlocks(postedBlocks), "1", pairing.key)).ok);
+    t.mock.timers.tick(2000);
+    await Promise.resolve();
+    engine.hookDialogs.observe(pairing, { ...agent, evidence: { kind: "classified", status: "idle" } });
+    assert.equal(posts.length, 1);
+    assert.ok(!updates.some(u => /端末で回答済み|期限切れ/u.test(u.text)));
+  } finally { engine.abortAll(); }
 });
 
-test("hook requests the Slack buttons cannot answer are left to the terminal, and a disconnect releases the rest", () => {
-  const engine = engineFor(fakeHerdr(() => "blocked"), fakeNotifier().notifier, 60_000);
-  assert.equal(engine.offerHookPermission("hc:t9", HOOKED_MKDIR, () => {}), null, "an unpaired terminal");
-  assert.equal(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, tool_name: "AskUserQuestion" }, () => {}), null);
-  assert.equal(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, tool_name: "ExitPlanMode" }, () => {}), null);
-  assert.equal(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, agent_id: "a1" }, () => {}), null, "a subagent's request");
+const fruit = { question: "Which fruit?", header: "Fruit", multiSelect: true,
+  options: [{ label: "Apple", description: "red", preview: "apple preview" }, { label: "Pear" }, { label: "Cherry" }] };
+const color = { question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Blue" }, { label: "Green" }] };
 
+test("questions use buttons, previews, checkboxes and thread replies and return all answers together", async () => {
+  const { engine, pane, key, postedBlocks } = hookTerminal();
+  const input = { ...HOOKED_MKDIR, tool_name: "AskUserQuestion", tool_input: { metadata: { source: "test" },
+    questions: [color, fruit, { ...color, question: "Any notes?" }] } };
   const replies: Array<HookDecision | null> = [];
-  assert.ok(engine.offerHookPermission(PANE, HOOKED_MKDIR, (d) => replies.push(d)));
-  engine.abortAll();
-  assert.deepEqual(replies, [null]);
+  try {
+    engine.offerHookPermission(pane, input, d => replies.push(d));
+    await waitFor(() => postedBlocks.length === 1);
+    const first = promptIdFromPostedBlocks(postedBlocks);
+    assert.ok((await engine.answerQuestionButton(pane, first, 1, key)).ok);
+    const second = promptIdFromPostedBlocks(postedBlocks);
+    assert.notEqual(first, second);
+    assert.match(JSON.stringify(postedBlocks.at(-1)), /checkboxes/);
+    assert.match(JSON.stringify(postedBlocks.at(-1)), /apple preview/);
+    assert.equal((await engine.answerQuestionButton(pane, first, 0, key)).ok, false);
+    assert.ok((await engine.answerQuestionMultiSelect(pane, second, [0, 2], key)).ok);
+    assert.deepEqual(replies, []);
+    assert.ok((await engine.answerQuestionFreeText(pane, "Other idea")).ok);
+    assert.deepEqual(replies, [{ behavior: "allow", updatedInput: { ...input.tool_input,
+      answers: { "Which color?": "Green", "Which fruit?": "Apple, Cherry", "Any notes?": "Other idea" } } }]);
+  } finally { engine.abortAll(); }
+});
+
+test("a question can be declined and concurrent thread replies can name their dialog", async () => {
+  const { engine, pane, key, postedBlocks } = hookTerminal();
+  const input = { ...HOOKED_MKDIR, tool_name: "AskUserQuestion", tool_input: { questions: [fruit] } };
+  const replies: Array<HookDecision | null> = [];
+  try {
+    for (let n = 0; n < 2; n++) engine.offerHookPermission(pane, input, d => replies.push(d));
+    await waitFor(() => postedBlocks.length === 2);
+    const [first, second] = postedBlocks.map(b => promptIdInButtonBlock(b)!);
+    await assert.rejects(engine.answerQuestionFreeText(pane, "free text"), /返信先/);
+    assert.ok((await engine.answerQuestionFreeText(pane, `#${second} Bread instead`)).ok);
+    assert.ok((await engine.answerPermissionButton(pane, first, "no", key)).ok);
+    assert.deepEqual(replies[0], { behavior: "allow", updatedInput: { ...input.tool_input, answers: { "Which fruit?": "Bread instead" } } });
+    assert.equal(replies[1]?.behavior, "deny");
+    assert.ok(replies[1]?.behavior === "deny" && replies[1].interrupt);
+  } finally { engine.abortAll(); }
+});
+
+test("both plan approvals return the original input and a revision reaches Claude without interrupting", async () => {
+  const { engine, pane, key, postedBlocks } = hookTerminal();
+  const input = { ...HOOKED_MKDIR, tool_name: "ExitPlanMode", tool_input: { plan: "First inspect README.md", planFilePath: "/project/plan.md" } };
+  const replies: Array<HookDecision | null> = [];
+  try {
+    for (const n of ["1", "2", "feedback"]) {
+      const count = postedBlocks.length;
+      engine.offerHookPermission(pane, input, d => replies.push(d));
+      await waitFor(() => postedBlocks.length > count);
+      assert.match(JSON.stringify(postedBlocks.at(-1)), /First inspect README.md/);
+      assert.match(JSON.stringify(postedBlocks.at(-1)), /Yes, manually approve edits/);
+      const result = n === "feedback" ? await engine.answerPlanFeedback(pane, "Add a test") :
+        await engine.answerPermissionButton(pane, promptIdFromPostedBlocks(postedBlocks), n, key);
+      assert.ok(result.ok);
+    }
+    assert.deepEqual(replies, [
+      { behavior: "allow", updatedInput: input.tool_input, updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }] },
+      { behavior: "allow", updatedInput: input.tool_input, updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }] },
+      { behavior: "deny", message: "Add a test" },
+    ]);
+  } finally { engine.abortAll(); }
+});
+
+test("a hook for another session and a hook waiting at disconnect return no decision", async () => {
+  const { engine, pane, postedBlocks } = hookTerminal();
+  const replies: Array<HookDecision | null> = [];
+  try {
+    engine.offerHookPermission(pane, { ...HOOKED_MKDIR, session_id: "s2" }, d => replies.push(d));
+    await waitFor(() => replies.length > 0);
+    assert.deepEqual(postedBlocks, []);
+    engine.offerHookPermission(pane, HOOKED_MKDIR, d => replies.push(d));
+    engine.cancelPane(pane);
+    assert.deepEqual(replies, [null, null]);
+  } finally { engine.abortAll(); }
 });

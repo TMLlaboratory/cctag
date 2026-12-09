@@ -14,6 +14,7 @@ import { CommandHandler, stripComposerAttribution, stripMention } from "../comma
 import { BackgroundWatcher } from "../watcher.js";
 import { VERSION } from "../version.js";
 import { WsRpc } from "../ws/rpc.js";
+import { configureHook, hookCommand } from "../hook/settings.js";
 import { runPermissionHook } from "../hook/cli.js";
 import { hookSocketName, startHookServer } from "../hook/socket.js";
 import { acquireSingleInstanceLock } from "./lock.js";
@@ -344,7 +345,16 @@ async function main() {
     process.exit(0);
   }
 
-  if (process.argv[2] === "hook") {
+  const action = process.argv[2];
+  if (action === "install" || action === "uninstall") {
+    const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+    const command = hookCommand(process.execPath, process.versions.bun ? undefined : process.argv[1]);
+    configureHook(configDir, action === "install" ? command : null);
+    console.log(`PermissionRequest hook ${action}ed in ${join(configDir, "settings.json")}`);
+    return;
+  }
+
+  if (action === "hook") {
     let stdin = "";
     process.stdin.setEncoding("utf8");
     for await (const chunk of process.stdin) stdin += chunk;
@@ -357,10 +367,11 @@ async function main() {
   acquireSingleInstanceLock(config.hubUrl);
   const hookTarget: HookTarget = { engine: null };
   const hookFailed = (err: unknown) =>
-    console.error("[spoke] hook socket failed; permission prompts are read from the screen:", err instanceof Error ? err.message : err);
+    console.error("[spoke] hook socket failed; answer Claude Code dialogs in the terminal:", err instanceof Error ? err.message : err);
   try {
     // After the lock: a socket left by a Spoke that died is this one's to replace.
-    startHookServer(join(homedir(), ".cctag", hookSocketName(hubSlug(config.hubUrl))), () => hookTarget.engine).on("error", hookFailed);
+    const path = join(homedir(), ".cctag", hookSocketName(hubSlug(config.hubUrl)));
+    startHookServer(path, () => hookTarget.engine).on("error", hookFailed);
   } catch (err) {
     hookFailed(err);
   }

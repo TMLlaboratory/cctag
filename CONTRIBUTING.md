@@ -47,11 +47,12 @@ next person can check**. Concretely:
 Roughly half of what cctag does can only be verified against a live pane, and
 reviewers cannot check it for you:
 
-- **Anything read off the screen.** Permission and question dialogs are parsed
+- **Anything read off the screen.** Screen-based permission and question dialogs are parsed
   from the pane (`herdr pane read`, `orca terminal read --screen` on Orca, or
   `hc read` on herdr-core),
   because none of the agents writes a pending prompt to its transcript until
-  after it is answered. The rendering changes without notice —
+  after it is answered. Claude Code on herdr-core supplies these dialogs through
+  its PermissionRequest hook. The rendering of screen-based dialogs changes without notice —
   a multi-select question broke this way, because a checkbox appears on the
   free-text row and the fixture had been written from assumption rather than
   captured. **If you touch `src/agents/*/prompts.ts`, capture a real pane and add

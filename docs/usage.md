@@ -38,8 +38,8 @@ buttons and thread replies cannot answer them.
 - **AskUserQuestion** (Claude Code only): one button per option; click one,
   or reply in the thread with free text for a custom answer.
   Multi-select questions show checkboxes and also accept a reply listing the
-  option numbers. Use the terminal for a free-text multi-select answer on
-  herdr-core.
+  option numbers. On herdr-core, install the Spoke hook to answer these
+  questions, including free-text replies to a multi-select question.
 - **Codex Plan mode questions** (herdr-core): click a choice when cctag can
   verify the question. Verification is independent for each screen. Add notes
   or answer an unverified question at the terminal.
@@ -153,7 +153,7 @@ same instance.
 When a plan-mode turn finishes and Claude Code shows its "ready to code?"
 approval prompt, cctag:
 
-- **attaches the plan** to the thread as a downloadable `.md` file (read
+- **posts the plan text on herdr-core**. On Herdr and Orca, it **attaches the plan** to the thread as a downloadable `.md` file (read
   from `~/.claude/plans/`), on top of the approval buttons, so the full
   plan is readable even where the terminal render is line-wrapped;
 - lets you **approve with a button** (proceed / proceed + auto-accept), or
@@ -181,7 +181,7 @@ starting a no-op turn.
 cctag only actively watches a paired instance while a Slack-initiated turn
 is running. If you start something directly at the terminal — before ever
 pairing, or a long task you kicked off locally and paired mid-run — a
-background watcher (polling every ~7s) notices once it settles
+background watcher (polling about every second on herdr-core and every seven seconds on Herdr and Orca) notices once it settles
 (working → idle/done) and posts the new output to the paired thread,
 prefixed with 🖥️. It never replays old history, so pairing mid-task only
 reports what happens *after* pairing.
@@ -197,5 +197,5 @@ Slack gets a terminal-only notice; answer in the terminal, since Slack buttons
 and thread replies cannot answer OMP prompts.
 
 Multi-question `AskUserQuestion` prompts (Claude Code only) are answered
-one question at a time — after you answer, cctag reads the next one off
-the screen.
+one question at a time. On herdr-core the hook supplies the full question list.
+On Herdr and Orca, cctag reads the next question from the screen.

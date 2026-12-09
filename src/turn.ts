@@ -43,6 +43,7 @@ import {
 import { chunkForSlack, markdownToMrkdwn } from "./slack/mrkdwn.js";
 import { postSegmented } from "./slack/post.js";
 import {
+  optionNumbersIn,
   askUserQuestionAnsweredText,
   askUserQuestionBlocks,
   doneStatusText,
@@ -54,7 +55,8 @@ import {
 import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { PendingHookPermission, type HookDecision, type HookPermissionInput } from "./hook/permission.js";
+import { HookDialogs } from "./hook/dialogs.js";
+import type { HookDecision, HookPermissionInput } from "./hook/permission.js";
 import { OMP_RESUME_NOTICE } from "./agents/omp/driver.js";
 import { CODEX_ORCA_TERMINAL_ANSWER, CODEX_THREAD_SWITCHED, HC_CODEX_SHARED_SERVER_NOTICE, codexDriver, parseVerifiedHcCodexPrompt } from "./agents/codex/driver.js";
 
@@ -161,28 +163,6 @@ function nextPromptId(): number {
   } while (issuedPromptIds.has(id));
   issuedPromptIds.add(id);
   return id;
-}
-
-/**
- * A reply that is nothing but option numbers, as 0-based indices — or null when
- * it is anything else.
- *
- * Full-width commas and the Japanese enumeration comma are accepted because a
- * reply typed on a Japanese keyboard uses them. A single number counts: picking
- * one option out of a multi-select list is an ordinary thing to want.
- *
- * Returns null for a duplicate, since toggling the same box twice would turn it
- * back off — better to pass "1,1" through as text than to submit nothing.
- */
-function optionNumbersIn(text: string, info: AskUserQuestionPaneInfo): number[] | null {
-  if (!info.multiSelect) return null;
-  const trimmed = text.trim();
-  if (!/^\d+(?:\s*[,、，]\s*\d+)*$/.test(trimmed)) return null;
-  const nums = trimmed.split(/[,、，]/).map((t) => Number(t.trim()));
-  if (nums.some((n) => !Number.isInteger(n) || n < 1 || n > info.options.length)) return null;
-  const indices = nums.map((n) => n - 1);
-  if (new Set(indices).size !== indices.length) return null;
-  return indices;
 }
 
 /**
@@ -311,8 +291,7 @@ interface TurnState {
   // routed to it (refine the plan, stay in plan mode) instead of being
   // ignored the way free-text is for ordinary permission menus.
   planFeedbackOptionNum?: number;
-  /** Set while the posted prompt came from a PermissionRequest hook rather than the screen. */
-  hookPrompt?: PendingHookPermission;
+
 }
 
 export interface TurnEngineOptions {
@@ -419,9 +398,7 @@ export class TurnEngine {
   // steps with awaits in between, and whichever holder finished first freed a
   // pane another was still driving. See leases.ts.
   private readonly leases = new PaneLeaseRegistry();
-  // Waiting hook processes by paneId. Kept apart from TurnState: the hook
-  // usually arrives before the watcher has adopted the blocked pane.
-  private readonly hookPermissions = new Map<string, PendingHookPermission>();
+  readonly hookDialogs: HookDialogs;
 
   constructor(
     private readonly terminals: Terminals,
@@ -430,7 +407,9 @@ export class TurnEngine {
     /** Read (never mutated) to tell whether this pane's cwd is shared with
      *  another paired thread — see uploadAttachments. */
     private readonly pairings: { list(): Pairing[] },
-  ) {}
+  ) {
+    this.hookDialogs = new HookDialogs(notifier, nextPromptId, pane => terminals.get(pane));
+  }
 
   isBusy(paneId: string): boolean {
     return this.leases.isHeld(paneId);
@@ -464,6 +443,7 @@ export class TurnEngine {
     // sequence would leave that sequence typing into a pane something else had
     // already claimed. Whoever holds it notices `cancelled` and releases in its
     // own finally — the registry is built around that (see leases.ts).
+    this.hookDialogs.clear(paneId);
     this.leases.cancel(paneId);
   }
 
@@ -477,68 +457,18 @@ export class TurnEngine {
    * owns. Returns how many turns were dropped, for the log line.
    */
   abortAll(): number {
-    // Released without a decision, so each terminal keeps its own dialog; the
-    // next connection's engine reads it from the screen.
-    for (const hook of this.hookPermissions.values()) hook.release();
-    this.hookPermissions.clear();
+    this.hookDialogs.clear();
     // Also signal-only, for the same reason. Each poll loop sees the abort on
     // its next tick, finalizes or returns, and releases on the way out.
     return this.leases.cancelAll();
   }
 
-  /**
-   * A PermissionRequest hook asking to have its prompt answered from Slack.
-   * Returns null when it is not relayed: then the hook gives no decision and
-   * the prompt is read from the screen as before. Otherwise the poll loop of
-   * the turn holding the pane posts it, and the returned function is called
-   * when the hook process goes away.
-   */
   offerHookPermission(
-    paneId: string,
-    input: HookPermissionInput,
-    reply: (decision: HookDecision | null) => void,
+    paneId: string, input: HookPermissionInput, reply: (decision: HookDecision | null) => void,
   ): (() => void) | null {
-    // A subagent's request may never reach the terminal (Claude Code 2.1.337
-    // hooked tool calls of forked agents that the transcript never recorded);
-    // AskUserQuestion and plan approval have answers a hook decision cannot carry.
-    if (input.agent_id || input.tool_name === "AskUserQuestion" || input.tool_name === "ExitPlanMode") return null;
-    if (!this.pairings.list().some((pairing) => pairing.paneId === paneId)) return null;
-    const pending = new PendingHookPermission(input, reply);
-    this.hookPermissions.get(paneId)?.release();
-    this.hookPermissions.set(paneId, pending);
-    return () => void this.hookPermissionGone(paneId, pending);
-  }
-
-  private async hookPermissionGone(paneId: string, pending: PendingHookPermission): Promise<void> {
-    if (!pending.close()) return;
-    if (this.hookPermissions.get(paneId) === pending) this.hookPermissions.delete(paneId);
-    const state = this.turns.get(paneId);
-    // Without a handle the post is still in flight; postHookPrompt sees the hook closed when it lands.
-    if (state?.hookPrompt !== pending || !state.promptHandle) return;
-    await state.promptHandle.update(this.answeredAtTerminalText(state), []).catch(() => {});
-    this.markPromptResolved(state);
-  }
-
-  private async postHookPrompt(state: TurnState, hook: PendingHookPermission): Promise<void> {
-    if (state.phase !== "running") {
-      await state.promptHandle?.update(this.answeredAtTerminalText(state), []).catch(() => {});
-    }
-    this.markPromptResolved(state);
-    const promptId = nextPromptId();
-    state.promptId = promptId;
-    state.promptFingerprint = null;
-    state.hookPrompt = hook;
-    state.phase = "awaiting-permission";
-    state.promptHandle = await this.notifier.postMessage(
-      state.pairing.channel,
-      state.pairing.threadTs ?? "",
-      "⚠️ 許可リクエスト",
-      permissionBlocks(state.paneId, promptId, hook.menu),
-    );
-    if (!hook.open && state.hookPrompt === hook) {
-      await state.promptHandle.update(this.answeredAtTerminalText(state), []).catch(() => {});
-      this.markPromptResolved(state);
-    }
+    if (backendForTarget(paneId) !== "herdr-core") return null;
+    const pairing = this.pairings.list().find(p => p.paneId === paneId);
+    return pairing ? this.hookDialogs.offer(pairing, input, reply) : null;
   }
 
   async startTurn(pairing: Pairing, requesterUserId: string, text: string, opts: StartTurnOptions = {}): Promise<void> {
@@ -615,7 +545,8 @@ export class TurnEngine {
       // extra pane read entirely, so this costs nothing on the hot path — and
       // it's what lets the detector be shape-based rather than a list of known
       // dialogs, since the only thing on a fresh pane's screen is startup UI.
-      if (!tPath && driver.parseStartupPrompt) {
+      if (!tPath && driver.parseStartupPrompt && !(backend === "herdr-core" && driver.kind === "claude" &&
+          agent.evidence.kind === "classified" && agent.evidence.status === "blocked" && !agent.hcFolderTrust)) {
         const paneText = await this.terminals
           .read(agent.ref.target, 40, driver.readRegion)
           .then((snapshot) => snapshot.text)
@@ -905,6 +836,7 @@ export class TurnEngine {
      *  CommandHandler.actorLabel for why the owner's own answers stay unmarked. */
     actor?: string,
   ): Promise<AnswerResult> {
+    if (this.hookDialogs.selection(paneId, promptId, pairingKey, optionIndex, actor)) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||
@@ -957,6 +889,7 @@ export class TurnEngine {
     pairingKey: string | undefined,
     actor?: string,
   ): Promise<AnswerResult> {
+    if (this.hookDialogs.selection(paneId, promptId, pairingKey, optionIndices, actor)) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||
@@ -999,6 +932,7 @@ export class TurnEngine {
   }
 
   async answerQuestionFreeText(paneId: string, freeText: string): Promise<AnswerResult> {
+    if (this.hookDialogs.text(paneId, freeText, "question")) return { ok: true };
     const state = this.turns.get(paneId);
     if (!state || state.phase !== "awaiting-question" || !state.pendingQuestionInfo || state.answering) {
       return { ok: false, reason: "not-pending" };
@@ -1051,6 +985,7 @@ export class TurnEngine {
     /** See answerQuestionButton's. */
     actor?: string,
   ): Promise<AnswerResult> {
+    if (this.hookDialogs.permission(paneId, promptId, pairingKey, num, actor)) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||
@@ -1062,15 +997,6 @@ export class TurnEngine {
       return { ok: false, reason: "not-pending" };
     }
     const by = actor ? `（${actor}）` : "";
-    const hook = state.hookPrompt;
-    if (hook) {
-      if (!hook.decide(num)) return { ok: false, reason: "not-pending" };
-      if (this.hookPermissions.get(paneId) === hook) this.hookPermissions.delete(paneId);
-      await state.promptHandle?.update(`→ ${num} を送信しました${by}`, []).catch(() => {});
-      this.markPromptResolved(state);
-      await this.restartStatusLine(state);
-      return { ok: true };
-    }
     const prompt = state.pendingPrompt;
     if (!prompt) return { ok: false, reason: "not-pending" };
 
@@ -1110,6 +1036,7 @@ export class TurnEngine {
    * awaiting-permission prompt actually offered that option.
    */
   async answerPlanFeedback(paneId: string, freeText: string): Promise<AnswerResult> {
+    if (this.hookDialogs.text(paneId, freeText, "plan")) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||
@@ -1213,7 +1140,6 @@ export class TurnEngine {
     state.pendingPrompt = undefined;
     state.pendingQuestionInfo = undefined;
     state.planFeedbackOptionNum = undefined;
-    state.hookPrompt = undefined;
     state.answering = false;
     state.phase = "running";
     state.ompNoticeText = undefined;
@@ -1448,6 +1374,8 @@ export class TurnEngine {
         );
         return;
       }
+      const hcClaude = state.backend === "herdr-core" && state.driver.kind === "claude";
+      if (hcClaude && !state.lease.cancelled) this.hookDialogs.observe(state.pairing, agent);
       if (!agent) {
         await this.finalize(
           state,
@@ -1466,6 +1394,7 @@ export class TurnEngine {
         agent.agent !== "claude" || agent.ref.pid !== state.ref.pid ||
         agent.ref.processStartedAt !== state.ref.processStartedAt
       )) {
+        this.hookDialogs.clear(paneId);
         state.promptId = null;
         await state.promptHandle?.update("⚠️ Claude Code の接続先が切り替わったため、この確認は終了しました。", []).catch(() => {});
         await this.finalize(state, "⚠️ Claude Code の接続先が切り替わったため、ターンを終了しました。");
@@ -1655,7 +1584,7 @@ export class TurnEngine {
           settle: state.settle,
           boundaries,
           previousStatus: state.previousStatus,
-          readScreen: async () => {
+          readScreen: hcClaude ? undefined : async () => {
             const snapshot = await this.terminals.read(state.paneId, 40, "screen");
             state.failures.read = 0;
             return {
@@ -1682,16 +1611,7 @@ export class TurnEngine {
           }
           continue;
         }
-        const hook = this.hookPermissions.get(paneId);
-        if (hook && state.driver.kind === "claude") {
-          if (state.sessionId && hook.input.session_id !== state.sessionId) {
-            this.hookPermissions.delete(paneId);
-            hook.release();
-          } else {
-            if (state.hookPrompt !== hook) await this.postHookPrompt(state, hook);
-            continue;
-          }
-        }
+        if (hcClaude) continue;
         // Staying busy for as long as the prompt is up is what stops
         // BackgroundWatcher from re-adopting the pane and posting the same
         // prompt again; and a pane sitting at a prompt is not one a new turn
@@ -1815,11 +1735,6 @@ export class TurnEngine {
     // otherwise finalize — and post the result of — whichever turn is registered
     // for the pane now.
     if (this.turns.get(paneId) !== state) return;
-    const hook = this.hookPermissions.get(paneId);
-    if (hook) {
-      this.hookPermissions.delete(paneId);
-      hook.release();
-    }
     // The TurnState goes now, but this method still has to scan the outbox and
     // read the files it finds. A turn starting in that window would write its own
     // artifacts into the same directory and get them attributed to (and posted

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hookPermissionMenu, parseHookPermissionInput, PendingHookPermission, type HookDecision } from "./permission.js";
+import { hookPermissionMenu, parseHookPermissionInput, parseHookDecision } from "./permission.js";
 
 // The input Claude Code 2.1.337 gave a PermissionRequest hook for `mkdir e1-dir`.
 const MKDIR = {
@@ -58,19 +58,25 @@ test("input without the fields cctag reads is refused", () => {
   assert.equal(parseHookPermissionInput(null), null);
 });
 
-test("a pending request is settled once, and a decision after the hook went away is refused", () => {
-  const input = parseHookPermissionInput(MKDIR);
+test("default Bash reserves one of five buttons for auto mode and No interrupts the turn", () => {
+  const input = parseHookPermissionInput({ ...MKDIR, permission_mode: "default", agent_type: "general-purpose",
+    permission_suggestions: [...MKDIR.permission_suggestions, ...MKDIR.permission_suggestions] });
   assert.ok(input);
-  const replies: Array<HookDecision | null> = [];
-  const decided = new PendingHookPermission(input, (d) => replies.push(d));
-  assert.equal(decided.decide("9"), false);
-  assert.equal(decided.decide("1"), true);
-  decided.release();
-  assert.deepEqual(replies, [{ behavior: "allow" }]);
+  const { menu, decisions } = hookPermissionMenu(input);
+  assert.equal(menu.choices.length, 5);
+  assert.match(menu.snippet, /general-purpose/);
+  assert.equal(menu.choices[3].label, "Yes, and switch to auto mode");
+  assert.deepEqual(decisions.get("4"), { behavior: "allow", updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }] });
+  assert.deepEqual(decisions.get("5"), { behavior: "deny", message: "The user declined this request from Slack.", interrupt: true });
+  assert.equal(hookPermissionMenu({ ...input, permission_mode: "auto", permission_suggestions: [] }).menu.choices.length, 2);
+});
 
-  const gone = new PendingHookPermission(input, (d) => replies.push(d));
-  assert.equal(gone.close(), true);
-  assert.equal(gone.decide("1"), false);
-  assert.equal(gone.close(), false);
-  assert.equal(replies.length, 1);
+test("the socket preserves revised inputs and distinguishes feedback from an interrupt", () => {
+  for (const decision of [
+    { behavior: "allow", updatedInput: { answers: { Fruit: "Apple, Cherry" } } },
+    { behavior: "allow", updatedInput: { plan: "do this" }, updatedPermissions: [{ type: "setMode", mode: "auto" }] },
+    { behavior: "deny", message: "Please revise step two." },
+    { behavior: "deny", message: "No", interrupt: true },
+  ]) assert.deepEqual(parseHookDecision(decision), decision);
+  assert.equal(parseHookDecision({ behavior: "allow", updatedInput: [] }), null);
 });
