@@ -188,3 +188,18 @@ test("hc reads the fullscreen composer while background tasks add their own stat
   assert.equal(capture.frame.match(/\x1b\]7501;/gu)?.length, 3);
   assert.deepEqual(parseClaudeHcComposer(capture.frame, capture.cols, capture.rows), { content: "empty", stashed: false, idle: true });
 });
+
+const fileLinks: { cols: number; rows: number; frame: string } = JSON.parse(
+  readFileSync(new URL("./__fixtures__/hc-file-links.ansi.json", import.meta.url), "utf8"),
+);
+
+test("hc reads the fullscreen composer under file links drawn with a dotted underline", () => {
+  assert.equal(fileLinks.frame.match(/\x1b\[4:4m/gu)?.length, 3);
+  assert.deepEqual(parseClaudeHcComposer(fileLinks.frame, fileLinks.cols, fileLinks.rows), { content: "empty", stashed: false, idle: true });
+});
+
+test("hc still refuses a dotted underline on the input row", () => {
+  const linked = fileLinks.frame.replace("❯ \r\n", "❯ \x1b[4:4mREADME.md\x1b[0m\r\n");
+  assert.notEqual(linked, fileLinks.frame);
+  assert.equal(parseClaudeHcComposer(linked, fileLinks.cols, fileLinks.rows), null);
+});

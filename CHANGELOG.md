@@ -11,6 +11,14 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+### Fixed
+
+- A message sent from Slack to a fullscreen Claude Code in a herdr-core
+  terminal is no longer refused as an unread screen when the conversation shows
+  a file link. Claude Code 2.1.337 draws file links with a colon-form underline
+  (`ESC[4:4m`), and cctag took that styling for a control sequence and gave up
+  on the whole screen.
+
 ## [0.7.2] - 2026-12-07
 
 Dependency update for both the Hub and the Spoke; no cctag code changed.
