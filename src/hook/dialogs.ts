@@ -19,6 +19,8 @@ interface Dialog {
   id: number;
   gone?: boolean;
   post?: Promise<MessageHandle>;
+  /** The last state of the subagent's herdr-core record, once one has been seen. */
+  record?: string | null;
 }
 
 interface BlockedPeriod {
@@ -57,7 +59,7 @@ export class HookDialogs {
     return () => {
       if (!this.dialogs.has(dialog)) return;
       dialog.gone = true;
-      if (!this.blocked.has(pairing.paneId)) this.finish(dialog, null, CLOSED);
+      this.finish(dialog, null, CLOSED);
     };
   }
 
@@ -71,8 +73,20 @@ export class HookDialogs {
       this.blocked.delete(paneId);
     }
     for (const d of dialogs) {
-      if (!agent || agent.agent !== "claude" || agent.sessionId !== d.input.session_id ||
-          d.pairing.key !== pairing.key || (previous && !waiting)) this.finish(d, null, CLOSED);
+      if (!agent || agent.agent !== "claude" || agent.sessionId !== d.input.session_id || d.pairing.key !== pairing.key) {
+        this.finish(d, null, CLOSED);
+      } else if (!d.input.agent_id) {
+        if (previous && !waiting) this.finish(d, null, CLOSED);
+      } else {
+        // The root's blocked period belongs to whichever dialog the terminal shows; a background
+        // subagent's request shows none while its hook waits, so only its own record can end it.
+        const record = agent.hcRecords?.[d.input.agent_id];
+        if ((d.record !== undefined && record === undefined) || (d.record === "blocked" && record !== "blocked")) {
+          this.finish(d, null, CLOSED);
+        } else if (record !== undefined) {
+          d.record = record;
+        }
+      }
     }
     if (!waiting) return;
     const available = dialogs.filter(d => this.dialogs.has(d));

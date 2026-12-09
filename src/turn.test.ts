@@ -2952,10 +2952,11 @@ function hookTerminal() {
   return { ...log, engine, agent, pairing, pane: pairing.paneId, key: pairing.key, screenReads: () => screenReads };
 }
 
-test("overlapping agents settle their own hooks, disable stale buttons, and expire only outstanding requests", async () => {
+test("overlapping agents settle their own hooks, and a subagent's request outlives the root's blocked period until its own record ends", async () => {
   const { engine, agent, pairing, pane, key, posts, postedBlocks, updates, screenReads } = hookTerminal();
   const replies: Array<[string, HookDecision | null]> = [];
   try {
+    agent.hcRecords = { a1: "working", a2: "working" };
     assert.equal(engine.offerHookPermission("hc:other", HOOKED_MKDIR, () => {}), null);
     const gone = engine.offerHookPermission(pane, HOOKED_MKDIR, d => replies.push(["first", d]));
     assert.ok(gone);
@@ -2970,9 +2971,13 @@ test("overlapping agents settle their own hooks, disable stale buttons, and expi
     assert.equal((await engine.answerPermissionButton(pane, ids[1], "1", key)).ok, true);
     assert.deepEqual(replies, [["second", { behavior: "allow" }]]);
     gone();
-    agent.evidence = { kind: "classified", status: "working" };
-    await waitFor(() => updates.some(u => u.text.includes("期限切れ")));
     assert.equal((await engine.answerPermissionButton(pane, ids[0], "1", key)).ok, false);
+    agent.evidence = { kind: "classified", status: "working" };
+    await sleep(40);
+    // A background subagent's request shows no terminal dialog, so the root leaving blocked does not end it.
+    assert.deepEqual(replies, [["second", { behavior: "allow" }]]);
+    agent.hcRecords = { a1: "working" };
+    await waitFor(() => replies.length === 2);
     assert.equal((await engine.answerPermissionButton(pane, ids[2], "1", key)).ok, false);
     assert.deepEqual(replies, [["second", { behavior: "allow" }], ["third", null]]);
     assert.deepEqual(updates.filter(u => /端末で回答済み|期限切れ/u.test(u.text)).map(u => u.blocks), [[], []]);

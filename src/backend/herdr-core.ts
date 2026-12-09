@@ -302,6 +302,7 @@ export class HcBackend implements Terminals {
       ...(terminal.status?.state === "blocked" && {
         hcBlockedAt: terminal.status_ms, hcFolderTrust: terminal.status.msg === "trust this folder",
       }),
+      hcRecords: Object.fromEntries(Object.entries(terminal.records ?? {}).map(([id, record]) => [id, record?.state ?? null])),
       evidence: { kind: "classified", status: normalizeStatus(terminal.status?.state) },
       terminalTitle: terminal.title?.trim() || null,
       terminalId: terminal.address,
