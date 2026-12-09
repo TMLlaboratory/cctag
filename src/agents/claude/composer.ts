@@ -55,7 +55,7 @@ function parseFrame(lines: string[], index: number, cols: number, column?: numbe
   if (upper !== lower && (!NAMED_COMPOSER_TOP_RULE_RE.test(upper) ||
     [...upper].reduce((width, char) => width + cellWidth(char.codePointAt(0)!), 0) !== cols)) return null;
   const footer = lines.slice(end + 2).map(stripVTControlCharacters).join("\n").trimEnd();
-  if (footer.split("\n").some((line) => !/^ {2,}\S/u.test(line)) ||
+  if (!footer || footer.split("\n").some((line) => line.trim() !== "" && !/^ {2,}\S/u.test(line)) ||
     /(?:^|\s)❯|esc to (?:close|exit)/iu.test(footer)) return null;
   if (!promptRow(start)) return null;
   const above = stripVTControlCharacters(lines.slice(1, start - 1).join("\n")).trimEnd().split("\n").slice(-3);

@@ -102,6 +102,17 @@ legacy shell startup rows are omitted.
   three 7501 reports, the root's and one per background shell. Every row
   above the turn's `✻ … · 2 shells still running` row was blanked in place, and
   the three status-line rows were replaced with `<statusline>`.
+- `hc-background-agent.ansi.json` holds a read-only `observeHcScreen` paint
+  (`frame`, 200 columns by 120 rows) and the `status` and `records` of
+  `hc get --json`, both captured on 2026-12-09 from a scratch Claude Code
+  2.1.337 session (Haiku, `"tui": "fullscreen"`) on hc 0.1.23. The session had
+  started a general-purpose subagent with `run_in_background` and ended its
+  turn: the composer is empty, the turn row reads `✻ Waiting for 1 background
+  agent to finish`, the root status stays `working`, the paint ends with two
+  7501 reports (the root's and the subagent's), and the footer lists
+  `⏺ main` and the agent under a row holding only two spaces. Every row above
+  the turn row was blanked in place, and the three status-line rows were
+  replaced with `<statusline>`.
 - `hc-file-links.ansi.json` holds a read-only `observeHcScreen` paint
   (`frame`, 247 columns by 70 rows) captured on 2026-12-08 from a live
   Claude Code 2.1.337 session (`"tui": "fullscreen"`) on hc 0.1.23 that had

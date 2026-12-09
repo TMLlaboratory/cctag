@@ -189,6 +189,18 @@ test("hc reads the fullscreen composer while background tasks add their own stat
   assert.deepEqual(parseClaudeHcComposer(capture.frame, capture.cols, capture.rows), { content: "empty", stashed: false, idle: true });
 });
 
+test("hc reads the fullscreen composer above a background agent list that a blank footer row sets apart", () => {
+  const capture: { cols: number; rows: number; frame: string } = JSON.parse(
+    readFileSync(new URL("./__fixtures__/hc-background-agent.ansi.json", import.meta.url), "utf8"),
+  );
+  assert.match(capture.frame, /↓ to manage\x1b\[0m\r\n {2}\r\n {2}\x1b\[0m\x1b\[1m⏺ main/u);
+  assert.deepEqual(parseClaudeHcComposer(capture.frame, capture.cols, capture.rows), { content: "empty", stashed: false, idle: true });
+  // The list can also follow a row with nothing on it at all.
+  const emptyRow = capture.frame.replace("↓ to manage\x1b[0m\r\n  \r\n", "↓ to manage\x1b[0m\r\n\r\n");
+  assert.notEqual(emptyRow, capture.frame);
+  assert.deepEqual(parseClaudeHcComposer(emptyRow, capture.cols, capture.rows), { content: "empty", stashed: false, idle: true });
+});
+
 const fileLinks: { cols: number; rows: number; frame: string } = JSON.parse(
   readFileSync(new URL("./__fixtures__/hc-file-links.ansi.json", import.meta.url), "utf8"),
 );
