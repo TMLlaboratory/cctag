@@ -54,6 +54,7 @@ import {
 import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
+import { PendingHookPermission, type HookDecision, type HookPermissionInput } from "./hook/permission.js";
 import { OMP_RESUME_NOTICE } from "./agents/omp/driver.js";
 import { CODEX_ORCA_TERMINAL_ANSWER, CODEX_THREAD_SWITCHED, HC_CODEX_SHARED_SERVER_NOTICE, codexDriver, parseVerifiedHcCodexPrompt } from "./agents/codex/driver.js";
 
@@ -310,6 +311,8 @@ interface TurnState {
   // routed to it (refine the plan, stay in plan mode) instead of being
   // ignored the way free-text is for ordinary permission menus.
   planFeedbackOptionNum?: number;
+  /** Set while the posted prompt came from a PermissionRequest hook rather than the screen. */
+  hookPrompt?: PendingHookPermission;
 }
 
 export interface TurnEngineOptions {
@@ -416,6 +419,9 @@ export class TurnEngine {
   // steps with awaits in between, and whichever holder finished first freed a
   // pane another was still driving. See leases.ts.
   private readonly leases = new PaneLeaseRegistry();
+  // Waiting hook processes by paneId. Kept apart from TurnState: the hook
+  // usually arrives before the watcher has adopted the blocked pane.
+  private readonly hookPermissions = new Map<string, PendingHookPermission>();
 
   constructor(
     private readonly terminals: Terminals,
@@ -471,9 +477,68 @@ export class TurnEngine {
    * owns. Returns how many turns were dropped, for the log line.
    */
   abortAll(): number {
+    // Released without a decision, so each terminal keeps its own dialog; the
+    // next connection's engine reads it from the screen.
+    for (const hook of this.hookPermissions.values()) hook.release();
+    this.hookPermissions.clear();
     // Also signal-only, for the same reason. Each poll loop sees the abort on
     // its next tick, finalizes or returns, and releases on the way out.
     return this.leases.cancelAll();
+  }
+
+  /**
+   * A PermissionRequest hook asking to have its prompt answered from Slack.
+   * Returns null when it is not relayed: then the hook gives no decision and
+   * the prompt is read from the screen as before. Otherwise the poll loop of
+   * the turn holding the pane posts it, and the returned function is called
+   * when the hook process goes away.
+   */
+  offerHookPermission(
+    paneId: string,
+    input: HookPermissionInput,
+    reply: (decision: HookDecision | null) => void,
+  ): (() => void) | null {
+    // A subagent's request may never reach the terminal (Claude Code 2.1.337
+    // hooked tool calls of forked agents that the transcript never recorded);
+    // AskUserQuestion and plan approval have answers a hook decision cannot carry.
+    if (input.agent_id || input.tool_name === "AskUserQuestion" || input.tool_name === "ExitPlanMode") return null;
+    if (!this.pairings.list().some((pairing) => pairing.paneId === paneId)) return null;
+    const pending = new PendingHookPermission(input, reply);
+    this.hookPermissions.get(paneId)?.release();
+    this.hookPermissions.set(paneId, pending);
+    return () => void this.hookPermissionGone(paneId, pending);
+  }
+
+  private async hookPermissionGone(paneId: string, pending: PendingHookPermission): Promise<void> {
+    if (!pending.close()) return;
+    if (this.hookPermissions.get(paneId) === pending) this.hookPermissions.delete(paneId);
+    const state = this.turns.get(paneId);
+    // Without a handle the post is still in flight; postHookPrompt sees the hook closed when it lands.
+    if (state?.hookPrompt !== pending || !state.promptHandle) return;
+    await state.promptHandle.update(this.answeredAtTerminalText(state), []).catch(() => {});
+    this.markPromptResolved(state);
+  }
+
+  private async postHookPrompt(state: TurnState, hook: PendingHookPermission): Promise<void> {
+    if (state.phase !== "running") {
+      await state.promptHandle?.update(this.answeredAtTerminalText(state), []).catch(() => {});
+    }
+    this.markPromptResolved(state);
+    const promptId = nextPromptId();
+    state.promptId = promptId;
+    state.promptFingerprint = null;
+    state.hookPrompt = hook;
+    state.phase = "awaiting-permission";
+    state.promptHandle = await this.notifier.postMessage(
+      state.pairing.channel,
+      state.pairing.threadTs ?? "",
+      "⚠️ 許可リクエスト",
+      permissionBlocks(state.paneId, promptId, hook.menu),
+    );
+    if (!hook.open && state.hookPrompt === hook) {
+      await state.promptHandle.update(this.answeredAtTerminalText(state), []).catch(() => {});
+      this.markPromptResolved(state);
+    }
   }
 
   async startTurn(pairing: Pairing, requesterUserId: string, text: string, opts: StartTurnOptions = {}): Promise<void> {
@@ -996,6 +1061,16 @@ export class TurnEngine {
     ) {
       return { ok: false, reason: "not-pending" };
     }
+    const by = actor ? `（${actor}）` : "";
+    const hook = state.hookPrompt;
+    if (hook) {
+      if (!hook.decide(num)) return { ok: false, reason: "not-pending" };
+      if (this.hookPermissions.get(paneId) === hook) this.hookPermissions.delete(paneId);
+      await state.promptHandle?.update(`→ ${num} を送信しました${by}`, []).catch(() => {});
+      this.markPromptResolved(state);
+      await this.restartStatusLine(state);
+      return { ok: true };
+    }
     const prompt = state.pendingPrompt;
     if (!prompt) return { ok: false, reason: "not-pending" };
 
@@ -1020,7 +1095,6 @@ export class TurnEngine {
     } catch (err) {
       return this.handleAnswerFailure(state, err);
     }
-    const by = actor ? `（${actor}）` : "";
     await state.promptHandle?.update(`→ ${num} を送信しました${by}`, []).catch(() => {});
     this.markPromptResolved(state);
     await this.restartStatusLine(state);
@@ -1139,6 +1213,7 @@ export class TurnEngine {
     state.pendingPrompt = undefined;
     state.pendingQuestionInfo = undefined;
     state.planFeedbackOptionNum = undefined;
+    state.hookPrompt = undefined;
     state.answering = false;
     state.phase = "running";
     state.ompNoticeText = undefined;
@@ -1607,6 +1682,16 @@ export class TurnEngine {
           }
           continue;
         }
+        const hook = this.hookPermissions.get(paneId);
+        if (hook && state.driver.kind === "claude") {
+          if (state.sessionId && hook.input.session_id !== state.sessionId) {
+            this.hookPermissions.delete(paneId);
+            hook.release();
+          } else {
+            if (state.hookPrompt !== hook) await this.postHookPrompt(state, hook);
+            continue;
+          }
+        }
         // Staying busy for as long as the prompt is up is what stops
         // BackgroundWatcher from re-adopting the pane and posting the same
         // prompt again; and a pane sitting at a prompt is not one a new turn
@@ -1730,6 +1815,11 @@ export class TurnEngine {
     // otherwise finalize — and post the result of — whichever turn is registered
     // for the pane now.
     if (this.turns.get(paneId) !== state) return;
+    const hook = this.hookPermissions.get(paneId);
+    if (hook) {
+      this.hookPermissions.delete(paneId);
+      hook.release();
+    }
     // The TurnState goes now, but this method still has to scan the outbox and
     // read the files it finds. A turn starting in that window would write its own
     // artifacts into the same directory and get them attributed to (and posted

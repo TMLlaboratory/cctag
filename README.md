@@ -194,6 +194,11 @@ Spoke's log. This was verified with hc 0.1.22 and Claude Code 2.1.332 in both
 the classic and the fullscreen mode; an update of either can change the screen
 format, and cctag then refuses to send rather than guess.
 
+On herdr-core, a Claude Code permission prompt can also come from a
+`PermissionRequest` hook instead of the screen, and the answer from Slack goes
+back as the hook's decision rather than as typed keys. The hook is optional;
+see [Answering Claude Code permission prompts through a hook](docs/spoke-setup.md#answering-claude-code-permission-prompts-through-a-hook).
+
 For a fuller walkthrough of the mechanism — Hub/Spoke roles, how herdr's
 agent registry differs from raw pane access, why a turn ending is decided
 from the transcript, the AskUserQuestion detection quirk, how attachments are

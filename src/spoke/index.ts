@@ -14,6 +14,8 @@ import { CommandHandler, stripComposerAttribution, stripMention } from "../comma
 import { BackgroundWatcher } from "../watcher.js";
 import { VERSION } from "../version.js";
 import { WsRpc } from "../ws/rpc.js";
+import { runPermissionHook } from "../hook/cli.js";
+import { hookSocketName, startHookServer } from "../hook/socket.js";
 import { acquireSingleInstanceLock } from "./lock.js";
 import { narrowedMaxFileBytes, WsNotifier } from "./notifier.js";
 
@@ -38,7 +40,12 @@ const CONNECT_TIMEOUT_MS = 15_000;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const PONG_TIMEOUT_MS = 90_000;
 
-function connectOnce(config: SpokeConfig): Promise<void> {
+/** The engine of the live Hub connection, for the hook socket that outlives each one. */
+interface HookTarget {
+  engine: TurnEngine | null;
+}
+
+function connectOnce(config: SpokeConfig, hookTarget: HookTarget): Promise<void> {
   const backends = {
     herdr: config.backends.herdr ? new HerdrBackend(config.backends.herdr.bin) : null,
     orca: config.backends.orca ? createOrcaBackend(config.backends.orca.bin) : null,
@@ -148,6 +155,7 @@ function connectOnce(config: SpokeConfig): Promise<void> {
         // engine holds poll loops whose only way to reach Slack was the notifier
         // wrapping the socket that just closed. See TurnEngine.abortAll.
         for (const watcher of watchers) watcher.stop();
+        if (hookTarget.engine === turnEngine) hookTarget.engine = null;
         const dropped = turnEngine.abortAll();
         if (dropped > 0) console.log(`[spoke] dropped ${dropped} in-flight turn(s) on disconnect`);
       });
@@ -281,6 +289,7 @@ function connectOnce(config: SpokeConfig): Promise<void> {
         // could therefore adopt a blocked pane, believe it had posted the prompt,
         // and hold that pane while Slack showed nothing at all.
         for (const watcher of watchers) watcher.start();
+        hookTarget.engine = turnEngine;
       } catch (err) {
         // Closing the socket is the point. Rejecting alone left it open with the
         // watcher and engine of this attempt still live, while the reconnect loop
@@ -335,16 +344,33 @@ async function main() {
     process.exit(0);
   }
 
+  if (process.argv[2] === "hook") {
+    let stdin = "";
+    process.stdin.setEncoding("utf8");
+    for await (const chunk of process.stdin) stdin += chunk;
+    process.stdout.write(await runPermissionHook(stdin, process.env, join(homedir(), ".cctag")));
+    process.exit(0);
+  }
+
   const { loadSpokeConfig } = await import("../config.js");
   const config = loadSpokeConfig();
   acquireSingleInstanceLock(config.hubUrl);
+  const hookTarget: HookTarget = { engine: null };
+  const hookFailed = (err: unknown) =>
+    console.error("[spoke] hook socket failed; permission prompts are read from the screen:", err instanceof Error ? err.message : err);
+  try {
+    // After the lock: a socket left by a Spoke that died is this one's to replace.
+    startHookServer(join(homedir(), ".cctag", hookSocketName(hubSlug(config.hubUrl))), () => hookTarget.engine).on("error", hookFailed);
+  } catch (err) {
+    hookFailed(err);
+  }
   console.log(`[spoke] connecting to ${config.hubUrl} as owner ${config.ownerUserId}...`);
 
   let backoffMs = 1_000;
   for (;;) {
     const connectedAt = Date.now();
     try {
-      await connectOnce(config);
+      await connectOnce(config, hookTarget);
       if (Date.now() - connectedAt >= STABLE_CONNECTION_MS) {
         backoffMs = 1_000;
       }

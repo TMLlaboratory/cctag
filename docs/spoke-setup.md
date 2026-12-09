@@ -53,6 +53,48 @@ Pairing state lives locally on your machine
 keeps a lightweight, in-memory "which thread belongs to which Spoke" map,
 rebuilt from what each Spoke reports on connect.
 
+## Answering Claude Code permission prompts through a hook
+
+On herdr-core, a Claude Code permission prompt can reach Slack without cctag
+reading it from the screen. Claude Code passes the request to a
+`PermissionRequest` hook, the hook hands it to the Spoke over a local socket
+(`~/.cctag/hook-<hub-url>.sock`), and the answer from Slack goes back as the
+hook's decision instead of as keys typed into the terminal. Add the hook to
+`~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "cctag-spoke hook", "timeout": 86400 }] }
+    ]
+  }
+}
+```
+
+Give the full path of `cctag-spoke` if it is not on the `PATH` Claude Code
+runs hooks with; from a checkout, the command is
+`node <checkout>/dist/spoke/index.js hook`. Claude Code's documentation says it
+applies hook changes to sessions that are already running; this was confirmed
+with a project's `.claude/settings.local.json`.
+
+- The terminal's dialog stays up while the hook waits, so the prompt can still
+  be answered there. Claude Code then ends the hook, and the Slack message says
+  the prompt was answered at the terminal.
+- The buttons are Yes, one for each permission update Claude Code suggests
+  (such as "don't ask again for Bash(mkdir:*)"), and No. No denies the request
+  and stops Claude, as it does in the terminal.
+- The hook gives no decision, and the prompt is read from the screen as
+  before, for a terminal that is not paired, outside herdr-core, while the
+  Spoke is not connected to its Hub, for a subagent's request, and for
+  `AskUserQuestion` and plan approval.
+- `timeout` is in seconds, and Claude Code's default is 600. When it runs out,
+  Claude Code ends the hook while the dialog is still up: the Slack message
+  says the prompt was answered at the terminal, and the prompt is then posted
+  again from the screen.
+
+This was verified with Claude Code 2.1.337 and hc 0.1.23.
+
 ## Connecting to more than one workspace
 
 If your operator runs more than one Hub (e.g. two Slack workspaces), you

@@ -15,6 +15,7 @@ import {
 } from "./backend/types.js";
 import type { Pairing } from "./pairing.js";
 import type { MessageHandle, Notifier } from "./notifier.js";
+import type { HookDecision } from "./hook/permission.js";
 import { claudeDriver } from "./agents/claude/driver.js";
 import { CODEX_THREAD_SWITCHED, codexDriver } from "./agents/codex/driver.js";
 import { ompDriver, OMP_RESUME_NOTICE } from "./agents/omp/driver.js";
@@ -2959,4 +2960,85 @@ test("a prompt recorded inside the grace ends as a normal completion", async () 
     rmSync(dirname(transcriptPath), { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+const HOOKED_MKDIR = { session_id: "s1", tool_name: "Bash", tool_input: { command: "mkdir from-hook" }, permission_suggestions: [] };
+
+async function waitFor(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) await sleep(10);
+  assert.ok(check(), "timed out waiting");
+}
+
+test("a hooked permission request is posted instead of the screen, and its button answers the hook", async () => {
+  const { notifier, posts, postedBlocks } = fakeNotifier();
+  let digits = 0;
+  const engine = engineFor(
+    fakeBackend(() => "blocked", () => PERMISSION_PANE, {
+      openAnswer: () => fakeAnswerChannel({ digit: async () => { digits += 1; } }),
+    }),
+    notifier,
+    60_000,
+  );
+  const replies: Array<HookDecision | null> = [];
+  assert.ok(engine.offerHookPermission(PANE, HOOKED_MKDIR, (d) => replies.push(d)));
+  try {
+    await adopt(engine, fakePairing());
+    await waitFor(() => posts.some((p) => p.includes("許可リクエスト")));
+    assert.match(JSON.stringify(postedBlocks.at(-1)), /mkdir from-hook/);
+    assert.doesNotMatch(JSON.stringify(postedBlocks), /rm -rf build/);
+
+    const answer = await engine.answerPermissionButton(PANE, promptIdFromPostedBlocks(postedBlocks), "1", fakePairing().key);
+    assert.deepEqual(answer, { ok: true });
+    assert.deepEqual(replies, [{ behavior: "allow" }]);
+    assert.equal(digits, 0, "nothing is typed into the terminal");
+  } finally {
+    engine.abortAll();
+  }
+});
+
+test("a hooked prompt answered at the terminal is marked so, and its button no longer answers", async () => {
+  const { notifier, posts, postedBlocks, updates } = fakeNotifier();
+  const engine = engineFor(fakeHerdr(() => "blocked"), notifier, 60_000);
+  const replies: Array<HookDecision | null> = [];
+  const gone = engine.offerHookPermission(PANE, HOOKED_MKDIR, (d) => replies.push(d));
+  assert.ok(gone);
+  try {
+    await adopt(engine, fakePairing());
+    await waitFor(() => posts.some((p) => p.includes("許可リクエスト")));
+
+    gone();
+    await waitFor(() => updates.some((u) => u.text.includes("ターミナル側で回答済み")));
+    const answer = await engine.answerPermissionButton(PANE, promptIdFromPostedBlocks(postedBlocks), "1", fakePairing().key);
+    assert.equal(answer.ok, false);
+    assert.deepEqual(replies, []);
+  } finally {
+    engine.abortAll();
+  }
+});
+
+test("a hook from another Claude Code session is released, and the prompt is read from the screen", async () => {
+  const { notifier, postedBlocks } = fakeNotifier();
+  const engine = engineFor(fakeHerdr(() => "blocked"), notifier, 60_000);
+  const replies: Array<HookDecision | null> = [];
+  assert.ok(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, session_id: "s2" }, (d) => replies.push(d)));
+  try {
+    await adopt(engine, fakePairing());
+    await waitFor(() => JSON.stringify(postedBlocks).includes("rm -rf build/"));
+    assert.deepEqual(replies, [null]);
+  } finally {
+    engine.abortAll();
+  }
+});
+
+test("hook requests the Slack buttons cannot answer are left to the terminal, and a disconnect releases the rest", () => {
+  const engine = engineFor(fakeHerdr(() => "blocked"), fakeNotifier().notifier, 60_000);
+  assert.equal(engine.offerHookPermission("hc:t9", HOOKED_MKDIR, () => {}), null, "an unpaired terminal");
+  assert.equal(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, tool_name: "AskUserQuestion" }, () => {}), null);
+  assert.equal(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, tool_name: "ExitPlanMode" }, () => {}), null);
+  assert.equal(engine.offerHookPermission(PANE, { ...HOOKED_MKDIR, agent_id: "a1" }, () => {}), null, "a subagent's request");
+
+  const replies: Array<HookDecision | null> = [];
+  assert.ok(engine.offerHookPermission(PANE, HOOKED_MKDIR, (d) => replies.push(d)));
+  engine.abortAll();
+  assert.deepEqual(replies, [null]);
 });

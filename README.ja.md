@@ -160,6 +160,10 @@ classicモードのカーソルの下に1文字だけあるときは、キーを
 hc 0.1.22とClaude Code 2.1.332のclassicモードとfullscreenモードで確かめた。どちらかの更新で画面の形式が変わると、
 cctagは推測せずに送信を断る。
 
+herdr-coreでは、Claude Codeの許可リクエストを、画面ではなく`PermissionRequest` hookから受け取ることもできる。
+Slackでの回答は、端末へのキー入力ではなくhookの戻り値としてClaude Codeに返る。hookの設定は任意で、手順は
+[Answering Claude Code permission prompts through a hook](docs/spoke-setup.md#answering-claude-code-permission-prompts-through-a-hook)を参照（英語）。
+
 仕組みについてのより詳しい解説 — Hub/Spokeの役割分担、herdrのエージェント登録が生のペイン
 アクセスとどう違うか、ターンの終わりをなぜトランスクリプトで判定するのか、AskUserQuestion検知の癖、
 添付ファイルの認可の流れなど — は [docs/how-it-works.md](docs/how-it-works.md) 参照（英語）。
