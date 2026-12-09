@@ -91,8 +91,11 @@ the dialog was answered at the terminal or expired (for example, an auto-deny
 countdown). Claude Code 2.1.337 does not tell the hook which of the two
 happened: it leaves the hook running in both cases, and the Spoke ends it.
 If no hook arrives within two seconds of a blocked report, Slack asks you to
-answer in the terminal. Folder trust and the model-switch confirmation still
-use their terminal dialogs.
+answer in the terminal. That happens without the hook, and also for a dialog
+that opened while no Spoke paired to the terminal was running: its hook has
+already returned without a decision, and Claude Code does not call it again.
+Folder trust and the model-switch confirmation still use their terminal
+dialogs.
 
 ## Connecting to more than one workspace
 

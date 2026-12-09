@@ -112,7 +112,7 @@ export class HookDialogs {
     if (!period.timer || this.blocked.get(pairing.paneId) !== period) return;
     period.timer = undefined;
     await this.notifier.postReply(pairing.channel, pairing.threadTs ?? "",
-      "hookが入っていないため、端末で回答してください。設定するには `cctag-spoke install` を実行してください。");
+      "このダイアログはhookから届かなかったため、Slackからは答えられません。端末で回答してください。hookを入れていない場合は `cctag-spoke install` で入れられます。");
   }
 
   private post(d: Dialog): void {

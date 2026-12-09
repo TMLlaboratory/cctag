@@ -2976,7 +2976,7 @@ test("overlapping agents settle their own hooks, disable stale buttons, and expi
     assert.equal((await engine.answerPermissionButton(pane, ids[2], "1", key)).ok, false);
     assert.deepEqual(replies, [["second", { behavior: "allow" }], ["third", null]]);
     assert.deepEqual(updates.filter(u => /端末で回答済み|期限切れ/u.test(u.text)).map(u => u.blocks), [[], []]);
-    assert.equal(posts.some(p => p.includes("hookが入っていない")), false);
+    assert.equal(posts.some(p => p.includes("hookから届かなかった")), false);
     agent.evidence = { kind: "classified", status: "done" };
     await sleep(40);
     assert.equal(screenReads(), 0);
@@ -2995,7 +2995,7 @@ test("a missing hook is announced once after two seconds and folder trust has it
       assert.deepEqual(posts, []);
       t.mock.timers.tick(1);
       await Promise.resolve();
-      assert.match(posts[0], /hookが入っていないため、端末で回答/);
+      assert.match(posts[0], /hookから届かなかったため、Slackからは答えられません。端末で回答/);
       engine.hookDialogs.observe(pairing, agent);
       t.mock.timers.tick(10_000);
       await Promise.resolve();
