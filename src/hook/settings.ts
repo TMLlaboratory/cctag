@@ -11,7 +11,8 @@ function quote(path: string): string {
 
 export function hookCommand(execPath: string, entry?: string): string {
   const args = [execPath, ...(entry ? [entry] : [])].map(path => quote(resolve(path)));
-  return `exec ${args.join(" ")} hook${marker}`;
+  // Claude Code runs the hook for every session; outside herdr-core there is no terminal to relay, so skip starting the Spoke.
+  return `[ -z "$HC_TERMINAL_ID" ] || exec ${args.join(" ")} hook${marker}`;
 }
 
 function isCctagHook(value: unknown): boolean {

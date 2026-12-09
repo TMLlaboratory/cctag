@@ -62,9 +62,34 @@ to remove the hook.
 
 The command edits `settings.json` under `CLAUDE_CONFIG_DIR` (by default
 `~/.claude`). It follows symlinks, preserves file permissions and other
-hooks, and reports an error if it cannot parse the JSON. Reinstall after moving
-the executable or checkout. Each installation records its absolute command
-and a timeout of 86400 seconds. Only these explicit commands edit the settings.
+hooks, and reports an error if it cannot parse the JSON. Each installation records
+the absolute paths of the executable — for a checkout, of `node` and of
+`dist/spoke/index.js` — and a timeout of 86400 seconds, so reinstall after
+moving the executable or checkout, or after removing the `node` it recorded.
+The command starts the Spoke only inside a herdr-core terminal, where
+`HC_TERMINAL_ID` is set. Only these explicit commands edit the settings.
+
+If you manage `settings.json` declaratively (dotfiles, Nix), write the hook
+there instead of running `install`. The trailing comment lets `install` and
+`uninstall` recognize it:
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$HC_TERMINAL_ID\" ] || exec \"$HOME/.local/bin/cctag-spoke\" hook # cctag PermissionRequest",
+            "timeout": 86400
+          }
+        ]
+      }
+    ]
+  }
+}
+```
 
 The hook uses `HC_TERMINAL_ID` to ask the Spokes listening on
 `~/.cctag/hook-*.sock`. A Spoke with a pairing for that terminal posts the

@@ -60,7 +60,7 @@ test("a missing config is created and invalid JSON or an incompatible hook table
   }
 });
 
-test("native and checkout commands run their absolute paths with hook as one argument", t => {
+test("native and checkout commands run their absolute paths with hook as one argument, and only inside a herdr-core terminal", t => {
   const dir = mkdtempSync(join(tmpdir(), "cctag-settings-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "native spoke's executable");
@@ -68,6 +68,9 @@ test("native and checkout commands run their absolute paths with hook as one arg
   const js = join(dir, "a $ checkout's entry.cjs");
   writeFileSync(js, 'process.stdout.write(process.argv[2])');
   for (const command of [hookCommand(bin), hookCommand(process.execPath, js)]) {
-    assert.equal(execFileSync("/bin/sh", ["-c", command], { cwd: dir, encoding: "utf8" }), "hook");
+    const run = (env: NodeJS.ProcessEnv) => execFileSync("/bin/sh", ["-c", command], { cwd: dir, encoding: "utf8", env });
+    assert.equal(run({ ...process.env, HC_TERMINAL_ID: "t1" }), "hook");
+    const { HC_TERMINAL_ID: _, ...outside } = process.env;
+    assert.equal(run(outside), "");
   }
 });
