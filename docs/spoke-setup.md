@@ -85,7 +85,10 @@ request in its thread. If none handles it, the hook exits without output.
 - When several requests accept a thread reply at once, prefix the reply with
   the `#number` shown in the intended post.
 
-The terminal dialog stays open while the hook waits. When the blocked state
+The terminal dialog stays open while the hook waits. A subagent running in
+the background is the exception: with Claude Code 2.1.337 its request shows
+no terminal dialog while the hook waits, and the terminal does not report
+`blocked`, so answer it from Slack. When the blocked state
 ends without an answer from Slack, the Slack post loses its buttons and says
 the dialog was answered at the terminal or expired (for example, an auto-deny
 countdown). Claude Code 2.1.337 does not tell the hook which of the two
