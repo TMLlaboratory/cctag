@@ -66,6 +66,9 @@ hooks, and reports an error if it cannot parse the JSON. Each installation recor
 the absolute paths of the executable — for a checkout, of `node` and of
 `dist/spoke/index.js` — and a timeout of 86400 seconds, so reinstall after
 moving the executable or checkout, or after removing the `node` it recorded.
+When a directory on `PATH` links to the executable, as Homebrew's
+`/opt/homebrew/bin/node` links to `Cellar/node/<version>/bin/node`, it records
+the link, so upgrading `node` keeps the hook working.
 The command starts the Spoke only inside a herdr-core terminal, where
 `HC_TERMINAL_ID` is set. Only these explicit commands edit the settings.
 

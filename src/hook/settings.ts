@@ -1,12 +1,36 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { isRecord } from "./permission.js";
 
 const marker = " # cctag PermissionRequest";
 
 function quote(path: string): string {
   return "'" + path.replaceAll("'", "'\\''") + "'";
+}
+
+function realPath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The path the hook should start: the first PATH entry that resolves to the running executable, else the executable.
+ * `process.execPath` is the resolved file, which on Homebrew is a versioned `Cellar/node/<version>/bin/node` that the
+ * next `brew upgrade` deletes, leaving the hook unable to start while `/opt/homebrew/bin/node` keeps working.
+ */
+export function launcherPath(execPath: string, searchPath = ""): string {
+  const target = realPath(execPath);
+  if (!target) return execPath;
+  for (const dir of searchPath.split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const candidate = join(dir, basename(execPath));
+    if (realPath(candidate) === target) return candidate;
+  }
+  return execPath;
 }
 
 export function hookCommand(execPath: string, entry?: string): string {
