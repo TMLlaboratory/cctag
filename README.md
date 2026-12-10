@@ -100,12 +100,9 @@ on Orca, and `omp` questions and approvals, appear in Slack as terminal-only
 notices; Slack answers aren't
 supported.
 
-Claude Code and Codex CLI don't write pending permission or question prompts
-to their session transcripts until after they're answered, so cctag reads them
-from the terminal screen through the selected backend (Herdr, Orca or herdr-core). OMP
-uses a separate terminal-only notice path. See
-`src/agents/claude/prompts.ts`, `src/agents/codex/prompts.ts`, and
-`src/agents/omp/prompts.ts`.
+On herdr-core, Claude Code supplies pending dialogs through its
+`PermissionRequest` hook. The other supported agent/backend combinations
+read pending prompts from the terminal screen. OMP prompts are terminal-only.
 
 ### Agent support
 
@@ -139,7 +136,7 @@ must be available.
 
 | | herdr | Orca | herdr-core |
 |---|:---:|:---:|:---:|
-| Claude Code | ✅ everything in the table above | ✅ everything in the table above | ✅ the features above. Use the terminal for unverified prompts and for free-text answers to multi-select questions |
+| Claude Code | ✅ everything in the table above | ✅ everything in the table above | ✅ the features above. Install the Spoke hook for tool permissions, questions and plan approvals |
 | Codex CLI | ✅ | ✅ Turns, output and status, when Codex runs its own app server (Orca's default, “Run each Codex terminal on its own server”) and has had its first message. Approval prompts appear in Slack as “answer in the terminal”, and `model` is changed in the terminal | ✅ Turns, output, status, and buttons for verified approvals and questions. Start with `codex --no-daemon`. Use the terminal for question notes and model or mode changes |
 | oh-my-pi (`omp`) | — | ✅ Turns, output, status and `.cctag/outbox` uploads; incoming attachments are passed as paths. Prompts and approvals show “answer in the terminal” (no Slack answers, `mode`, `plan` or `model`) | — |
 
@@ -193,6 +190,11 @@ only character sits under a classic-mode caret. Each refusal is written to the
 Spoke's log. This was verified with hc 0.1.22 and Claude Code 2.1.332 in both
 the classic and the fullscreen mode; an update of either can change the screen
 format, and cctag then refuses to send rather than guess.
+
+Run `cctag-spoke install` to answer Claude Code tool permissions (including
+subagents), questions and plan approvals on herdr-core from Slack. Without
+the hook, answer at the terminal. See
+[Answering Claude Code permission prompts through a hook](docs/spoke-setup.md#answering-claude-code-permission-prompts-through-a-hook).
 
 For a fuller walkthrough of the mechanism — Hub/Spoke roles, how herdr's
 agent registry differs from raw pane access, why a turn ending is decided

@@ -53,6 +53,94 @@ Pairing state lives locally on your machine
 keeps a lightweight, in-memory "which thread belongs to which Spoke" map,
 rebuilt from what each Spoke reports on connect.
 
+## Answering Claude Code permission prompts through a hook
+
+Run `cctag-spoke install` on the machine running Claude Code to answer tool
+permissions, questions and plan approvals from Slack. From a built checkout,
+run `node dist/spoke/index.js install`. Use `uninstall` in the same command
+to remove the hook.
+
+The command edits `settings.json` under `CLAUDE_CONFIG_DIR` (by default
+`~/.claude`). It follows symlinks, preserves file permissions and other
+hooks, and reports an error if it cannot parse the JSON. Each installation records
+the absolute paths of the executable — for a checkout, of `node` and of
+`dist/spoke/index.js` — and a timeout of 86400 seconds, so reinstall after
+moving the executable or checkout, or after removing the `node` it recorded.
+The command starts the Spoke only inside a herdr-core terminal, where
+`HC_TERMINAL_ID` is set. Only these explicit commands edit the settings.
+
+If you manage `settings.json` declaratively (dotfiles, Nix), write the hook
+there instead of running `install`. The trailing comment lets `install` and
+`uninstall` recognize it:
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$HC_TERMINAL_ID\" ] || exec \"$HOME/.local/bin/cctag-spoke\" hook # cctag PermissionRequest",
+            "timeout": 86400
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hook uses `HC_TERMINAL_ID` to ask the Spokes listening on
+`~/.cctag/hook-*.sock`. A Spoke with a pairing for that terminal posts the
+request in its thread. If none handles it, the hook exits without output.
+
+- **Tool permissions.** Each request gets its own message. Subagent requests
+  include the agent type. Yes approves once. Permission suggestions can
+  update rules, directories or the permission mode. Default-mode Bash also
+  offers “Yes, and switch to auto mode”. There are at most five buttons,
+  including Yes and No. No denies the request and interrupts the turn.
+- **AskUserQuestion.** Choose a button, submit checked options, or reply in
+  the thread with your own text. Option previews appear with the question.
+  For several questions, answer each in turn. Claude receives the collected
+  answers together. The decline button interrupts the turn.
+- **Plan approval.** Read the plan in the post and choose auto mode or manual
+  approval of edits. To request changes, reply in the thread. Claude receives
+  that text as the reason for denying the plan and can revise it.
+- When several requests accept a thread reply at once, prefix the reply with
+  the `#number` shown in the intended post.
+
+The terminal dialog stays open while the hook waits. A subagent's request was
+the exception with Claude Code 2.1.337: in each run tried (four subagents,
+all of which Claude Code listed as background agents), no terminal dialog
+appeared while the hook waited and the terminal did not report `blocked`, so
+answer it from Slack. Its post stays open until it is answered or the
+subagent ends. When the blocked state
+ends without an answer from Slack, or herdr-core reports a newer blocked state
+because the terminal answered and went straight to the next dialog, the Slack
+post loses its buttons and says the dialog was answered at the terminal or
+expired (for example, an auto-deny countdown). Claude Code 2.1.337 does not
+tell the hook which of the two happened: it leaves the hook running in both
+cases, and the Spoke ends it. It also still applies a decision the hook sends
+after the terminal answered — a late Deny stopped a command the terminal had
+allowed — so the Spoke reads the terminal again when a Slack button is
+pressed, and refuses the answer if the dialog is gone.
+
+The post closes on the terminal's status rather than on the conversation
+transcript: a long command allowed at the terminal writes nothing to the
+transcript until it finishes, and its post would stay answerable meanwhile.
+Nor does it wait for the status to stay changed for a while before closing:
+every second of waiting is a second in which a Slack Deny can still stop a
+command the terminal allowed. In Claude Code 2.1.337 the status stayed
+`blocked` through an auto-deny countdown and while background shells and
+subagents finished.
+If no hook arrives within two seconds of a blocked report, Slack asks you to
+answer in the terminal. That happens without the hook, and also for a dialog
+that opened while no Spoke paired to the terminal was running: its hook has
+already returned without a decision, and Claude Code does not call it again.
+Folder trust and the model-switch confirmation still use their terminal
+dialogs.
+
 ## Connecting to more than one workspace
 
 If your operator runs more than one Hub (e.g. two Slack workspaces), you

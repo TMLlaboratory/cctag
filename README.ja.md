@@ -87,11 +87,8 @@ cctagはスレッドを、**すでに動いている**エージェントのセ�
 Slack上または端末から人が回答できる。Orca上のCodex CLIの承認と`omp`の質問や承認はSlackに端末で回答するよう通知され、Slackからは
 回答できない。
 
-Claude CodeとCodex CLIは、保留中の権限確認・質問プロンプトを回答後にしかセッショントランスクリプトへ
-書き込まない（Claude Codeの`AskUserQuestion`は結果とアトミックに書き込まれる）。そのためcctagは、
-選択中のバックエンド（herdr・Orca・herdr-core）経由でターミナル画面から読む。`omp`は別経路で端末回答専用の
-通知を出す。`src/agents/claude/prompts.ts`、`src/agents/codex/prompts.ts`、
-`src/agents/omp/prompts.ts`参照。
+herdr-core上のClaude Codeでは、承認や質問の内容を`PermissionRequest` hookで受け取る。
+ほかの対応エージェントとバックエンドでは端末の画面を読む。`omp`の質問や承認には端末で回答する。
 
 ### 対応エージェント
 
@@ -121,7 +118,7 @@ Claude CodeとCodex CLIは、保留中の権限確認・質問プロンプトを
 
 | | herdr | Orca | herdr-core |
 |---|:---:|:---:|:---:|
-| Claude Code | ✅ 上の表のすべて | ✅ 上の表のすべて | ✅ 上の表の機能。確認できないプロンプトへの回答と、複数選択の質問への自由記述は端末で行う |
+| Claude Code | ✅ 上の表のすべて | ✅ 上の表のすべて | ✅ 上の表の機能。ツールの承認、質問への回答、プランの承認にはSpokeのhookをインストールする |
 | Codex CLI | ✅ | ✅ ターン・出力・状態。Codexが自前のapp-serverで動いていて（Orcaの既定の設定「Run each Codex terminal on its own server」）、最初のメッセージを送った後に限る。承認はSlackに「端末で答える」案内として出し、`model`は端末で変える | ✅ ターン・出力・状態と、確認できた承認・質問へのボタン回答。`codex --no-daemon`で起動する。質問への補足入力とモデル・モードの切り替えは端末で行う |
 | oh-my-pi（`omp`） | — | ✅ ターン・出力・状態・`.cctag/outbox`へのファイル送信。受信添付はパスとして渡す。質問と承認は端末回答専用の通知（Slack回答、`mode`・`plan`・`model`は未対応） | — |
 
@@ -159,6 +156,10 @@ herdr-coreでは、cctagはClaude Codeが描く表示属性を読むため、提
 classicモードのカーソルの下に1文字だけあるときは、キーを打たずに送信を断る。断った理由はSpokeのログに出る。
 hc 0.1.22とClaude Code 2.1.332のclassicモードとfullscreenモードで確かめた。どちらかの更新で画面の形式が変わると、
 cctagは推測せずに送信を断る。
+
+herdr-core上のClaude Codeでは、`cctag-spoke install`を実行すると、ツールの承認（subagentを含む）、
+質問への回答、プランの承認や修正依頼をSlackから返せる。hookを設定していない場合は端末で回答する。
+[設定手順（英語）](docs/spoke-setup.md#answering-claude-code-permission-prompts-through-a-hook)を参照。
 
 仕組みについてのより詳しい解説 — Hub/Spokeの役割分担、herdrのエージェント登録が生のペイン
 アクセスとどう違うか、ターンの終わりをなぜトランスクリプトで判定するのか、AskUserQuestion検知の癖、

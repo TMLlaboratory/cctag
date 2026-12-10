@@ -56,6 +56,10 @@ export interface AgentInfo {
   sessionId: string | null;
   transcriptIdentity?: TranscriptIdentity;
   codexRollouts?: readonly CodexRollout[];
+  hcFolderTrust?: boolean;
+  hcBlockedAt?: number;
+  /** herdr-core's per-subagent status records, keyed by the agent id Claude Code's hooks also receive. */
+  hcRecords?: Record<string, string | null>;
   hcCodexPromptStamp?: HcCodexPromptStamp;
   cwd: string;
   evidence: StatusEvidence;

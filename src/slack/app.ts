@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { hookSocketName, startHookServer } from "../hook/socket.js";
 import Bolt from "@slack/bolt";
 import type { Config } from "../config.js";
 import { HerdrBackend } from "../backend/herdr.js";
@@ -47,6 +50,12 @@ export async function buildApp(config: Config) {
     { turnTimeoutMs: config.turnTimeoutMs, pollIntervalMs: config.pollIntervalMs, limits },
     pairingStore,
   );
+  if (backends["herdr-core"]) {
+    const path = join(homedir(), ".cctag", hookSocketName("standalone"));
+    const server = startHookServer(path, () => turnEngine);
+    server.on("error", err => console.error("[cctag] hook socket failed:", err));
+    process.once("exit", () => server.close());
+  }
   const commands = new CommandHandler(terminals, pairingStore, turnEngine, notifier, config.ownerUserId, enabledBackends);
   for (const backend of enabledBackends) {
     new BackgroundWatcher(backend, terminals, pairingStore, turnEngine, notifier).start();

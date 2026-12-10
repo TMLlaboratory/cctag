@@ -161,7 +161,7 @@ function fakeNotifier(onPost?: (text: string) => void): { notifier: Notifier; re
 }
 
 /** A TurnEngine stand-in: nothing is ever busy, so every tick reaches checkPairing. */
-const idleEngine = { isBusy: () => false } as unknown as TurnEngine;
+const idleEngine = { isBusy: () => false, hookDialogs: { observe() {} } } as unknown as TurnEngine;
 
 function storeWithPairing(dir: string, pairing: Pairing = fakePairing()): PairingStore {
   const store = new PairingStore(join(dir, "pairings.json"));

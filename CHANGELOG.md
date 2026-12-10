@@ -11,6 +11,23 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+### Added
+
+- `cctag-spoke install` adds a `PermissionRequest` hook to Claude Code's user
+  settings, and `cctag-spoke uninstall` removes it. With the hook, tool
+  permissions (subagents' included), `AskUserQuestion` and plan approval of a
+  Claude Code on herdr-core reach Slack as JSON from Claude Code, and the Slack
+  answer goes back as the hook's decision. See
+  [Answering Claude Code permission prompts through a hook](docs/spoke-setup.md#answering-claude-code-permission-prompts-through-a-hook).
+
+### Changed
+
+- On herdr-core, cctag no longer reads Claude Code's tool permissions,
+  questions and plan approvals from the screen, nor answers them with typed
+  keys. Without the hook, Slack asks you to answer them at the terminal. When
+  a dialog closes without a Slack answer, its post loses its buttons and says
+  it was answered at the terminal or expired.
+
 ### Fixed
 
 - A message sent from Slack to a fullscreen Claude Code in a herdr-core
