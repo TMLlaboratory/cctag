@@ -21,10 +21,13 @@ interface Dialog {
   post?: Promise<MessageHandle>;
   /** The last state of the subagent's herdr-core record, once one has been seen. */
   record?: string | null;
+  /** The main agent's blocked report (herdr-core's status_ms) its post was shown under. */
+  period?: { at?: number };
 }
 
 interface BlockedPeriod {
   sessionId: string | null;
+  at?: number;
   timer?: NodeJS.Timeout;
 }
 
@@ -68,7 +71,7 @@ export class HookDialogs {
     const previous = this.blocked.get(paneId);
     const dialogs = [...this.dialogs].filter(d => d.pairing.paneId === paneId);
     const waiting = agent?.agent === "claude" && agent.evidence.kind === "classified" && agent.evidence.status === "blocked";
-    if (previous && (!waiting || previous.sessionId !== agent?.sessionId)) {
+    if (previous && (!waiting || previous.sessionId !== agent?.sessionId || previous.at !== agent.hcBlockedAt)) {
       clearTimeout(previous.timer);
       this.blocked.delete(paneId);
     }
@@ -76,7 +79,8 @@ export class HookDialogs {
       if (!agent || agent.agent !== "claude" || agent.sessionId !== d.input.session_id || d.pairing.key !== pairing.key) {
         this.finish(d, null, CLOSED);
       } else if (!d.input.agent_id) {
-        if (previous && !waiting) this.finish(d, null, CLOSED);
+        // A new blocked report means the terminal answered this one and went straight to the next, in about 0.1 s.
+        if (d.period && (!waiting || d.period.at !== agent.hcBlockedAt)) this.finish(d, null, CLOSED);
       } else {
         // The root's blocked period belongs to whichever dialog the terminal shows; a background
         // subagent's request shows none while its hook waits, so only its own record can end it.
@@ -97,12 +101,16 @@ export class HookDialogs {
       clearTimeout(block.timer);
       block.timer = undefined;
     }
-    for (const dialog of available) if (!dialog.gone && !dialog.post) this.post(dialog);
+    for (const dialog of available) {
+      if (dialog.gone || dialog.post) continue;
+      if (!dialog.input.agent_id) dialog.period = { at: agent.hcBlockedAt };
+      this.post(dialog);
+    }
   }
 
   private startBlockedPeriod(pairing: Pairing, agent: AgentInfo, hasHook: boolean): void {
     const pane = pairing.paneId;
-    const period: BlockedPeriod = { sessionId: agent.sessionId };
+    const period: BlockedPeriod = { sessionId: agent.sessionId, at: agent.hcBlockedAt };
     this.blocked.set(pane, period);
     if (agent.hcFolderTrust) {
       void this.notifier.postReply(pairing.channel, pairing.threadTs ?? "",
@@ -180,16 +188,31 @@ export class HookDialogs {
     return [...this.dialogs].find(d => !d.gone && d.id === id && d.pairing.paneId === pane && d.pairing.key === key && d.post);
   }
 
-  permission(pane: string, id: number, key: string | undefined, num: string, actor?: string): boolean {
+  /** Reads the terminal again right before a Slack answer reaches the hook. */
+  private async stillWaiting(d: Dialog): Promise<boolean> {
+    let agent: AgentInfo | null;
+    try {
+      agent = await this.get(d.pairing.paneId);
+    } catch (error) {
+      console.error("[hook] could not check the terminal before answering:", error);
+      return false;
+    }
+    // Claude Code 2.1.337 still applies a hook decision that arrives after the terminal answered,
+    // so a post the last poll left open must not answer a dialog the terminal already closed.
+    this.observe(d.pairing, agent);
+    return this.dialogs.has(d) && !d.gone;
+  }
+
+  async permission(pane: string, id: number, key: string | undefined, num: string, actor?: string): Promise<boolean> {
     const d = this.find(pane, id, key);
     if (!d) return false;
     const decision = d.questions.length && num === "no" ? decline : d.menu?.decisions.get(num);
-    if (!decision) return false;
+    if (!decision || !await this.stillWaiting(d)) return false;
     this.finish(d, decision, `→ ${d.menu?.menu.choices.find(c => c.num === num)?.label ?? "回答を辞退しました"}${actor ? `（${actor}）` : ""}`);
     return true;
   }
 
-  selection(pane: string, id: number, key: string | undefined, choice: number | number[], actor?: string): boolean {
+  async selection(pane: string, id: number, key: string | undefined, choice: number | number[], actor?: string): Promise<boolean> {
     const d = this.find(pane, id, key);
     if (!d) return false;
     const q = d.questions[d.answers.size];
@@ -197,11 +220,12 @@ export class HookDialogs {
     const indices = Array.isArray(choice) ? choice : [choice];
     if (!indices.length || new Set(indices).size !== indices.length ||
         !indices.every(i => Number.isInteger(i) && q.options[i])) return false;
+    if (!await this.stillWaiting(d) || d.questions[d.answers.size] !== q) return false;
     this.answerQuestion(d, q, indices.map(i => q.options[i].label).join(", "), actor);
     return true;
   }
 
-  text(pane: string, text: string, kind: "question" | "plan"): boolean {
+  async text(pane: string, text: string, kind: "question" | "plan"): Promise<boolean> {
     const addressed = /^#(\d+)\s+([\s\S]+)$/u.exec(text);
     const matches = [...this.dialogs].filter(d => !d.gone && d.pairing.paneId === pane && d.post &&
       (d.questions.length || d.input.tool_name === "ExitPlanMode") && (!addressed || d.id === Number(addressed[1])));
@@ -210,7 +234,7 @@ export class HookDialogs {
       throw new ExpectationLost(hint, hint);
     }
     const d = matches[0];
-    if (!d) return false;
+    if (!d || !await this.stillWaiting(d)) return false;
     const value = addressed?.[2] ?? text;
     const q = d.questions[d.answers.size];
     if (q && kind === "question") {

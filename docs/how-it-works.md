@@ -163,8 +163,9 @@ carry an `hc:` prefix (`hc:t3j`), the way Orca's carry `orca:`.
 - **Claude Code dialogs.** Each PermissionRequest hook connects to the Spokes
   on the same machine. The paired Spoke translates tool permissions, questions
   and plan approvals into Slack posts. Each answer goes back on the socket that
-  supplied that request. A closing hook or a transition out of `blocked`
-  invalidates the buttons. A blocked report with no hook for two seconds
+  supplied that request. A closing hook, a transition out of `blocked`, or a
+  newer `blocked` report invalidates the buttons, and a button press reads the
+  terminal again before it answers. A blocked report with no hook for two seconds
   produces a terminal-answer notice. Only the model-switch command can send
   an affirmative digit to Claude's verified “Switch model?” menu.
 - **Writes.** Before sending a message, confirming a model switch or changing

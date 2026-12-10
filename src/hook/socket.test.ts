@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { createConnection, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -129,4 +129,16 @@ test("each concurrent hook prints only its decision and an expired hook exits wi
   assert.equal(expired, "");
   assert.deepEqual(JSON.parse(question).hookSpecificOutput.decision, answer);
   assert.deepEqual(JSON.parse(plan).hookSpecificOutput.decision, { behavior: "deny", message: "Revise" });
+});
+
+test("the Spoke makes the socket directory private even when it already exists", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cctag-hook-"));
+  chmodSync(dir, 0o755);
+  const server = await listening(startHookServer(join(dir, "hook-a.sock"), () => null));
+  try {
+    assert.equal(statSync(dir).mode & 0o777, 0o700);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

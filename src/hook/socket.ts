@@ -63,6 +63,8 @@ export function startHookServer(path: string, handler: () => HookPermissionHandl
     socket.on("error", () => {});
   });
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // The hook trusts whatever answers on these sockets, and mkdir leaves an existing directory's mode as it was.
+  chmodSync(dirname(path), 0o700);
   if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
   server.listen(path, () => chmodSync(path, 0o600));
   return server;

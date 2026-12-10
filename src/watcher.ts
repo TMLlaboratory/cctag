@@ -122,6 +122,7 @@ export class BackgroundWatcher {
     private readonly pairingStore: Pick<PairingStore, "list" | "remove">,
     private readonly turnEngine: TurnEngine,
     private readonly notifier: Notifier,
+    // shortcut: each paired herdr-core terminal costs one `hc get` a second (and a `ps` for Codex), read them all with one `hc ls` once tens of terminals are paired.
     private readonly intervalMs = backend === "herdr-core" ? 1_000 : 7_000,
     /** Overridable for tests only — production always wants AGENTLESS_GRACE_MS. */
     private readonly agentlessGraceMs = AGENTLESS_GRACE_MS,

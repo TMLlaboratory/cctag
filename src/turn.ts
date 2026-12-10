@@ -836,7 +836,7 @@ export class TurnEngine {
      *  CommandHandler.actorLabel for why the owner's own answers stay unmarked. */
     actor?: string,
   ): Promise<AnswerResult> {
-    if (this.hookDialogs.selection(paneId, promptId, pairingKey, optionIndex, actor)) return { ok: true };
+    if (await this.hookDialogs.selection(paneId, promptId, pairingKey, optionIndex, actor)) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||
@@ -889,7 +889,7 @@ export class TurnEngine {
     pairingKey: string | undefined,
     actor?: string,
   ): Promise<AnswerResult> {
-    if (this.hookDialogs.selection(paneId, promptId, pairingKey, optionIndices, actor)) return { ok: true };
+    if (await this.hookDialogs.selection(paneId, promptId, pairingKey, optionIndices, actor)) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||
@@ -932,7 +932,7 @@ export class TurnEngine {
   }
 
   async answerQuestionFreeText(paneId: string, freeText: string): Promise<AnswerResult> {
-    if (this.hookDialogs.text(paneId, freeText, "question")) return { ok: true };
+    if (await this.hookDialogs.text(paneId, freeText, "question")) return { ok: true };
     const state = this.turns.get(paneId);
     if (!state || state.phase !== "awaiting-question" || !state.pendingQuestionInfo || state.answering) {
       return { ok: false, reason: "not-pending" };
@@ -985,7 +985,7 @@ export class TurnEngine {
     /** See answerQuestionButton's. */
     actor?: string,
   ): Promise<AnswerResult> {
-    if (this.hookDialogs.permission(paneId, promptId, pairingKey, num, actor)) return { ok: true };
+    if (await this.hookDialogs.permission(paneId, promptId, pairingKey, num, actor)) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||
@@ -1036,7 +1036,7 @@ export class TurnEngine {
    * awaiting-permission prompt actually offered that option.
    */
   async answerPlanFeedback(paneId: string, freeText: string): Promise<AnswerResult> {
-    if (this.hookDialogs.text(paneId, freeText, "plan")) return { ok: true };
+    if (await this.hookDialogs.text(paneId, freeText, "plan")) return { ok: true };
     const state = this.turns.get(paneId);
     if (
       !state ||

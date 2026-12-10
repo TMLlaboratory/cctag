@@ -2988,6 +2988,43 @@ test("overlapping agents settle their own hooks, and a subagent's request outliv
   } finally { engine.abortAll(); }
 });
 
+test("a main agent's post closes when the terminal answers it and goes straight to the next dialog", async () => {
+  const { engine, agent, pairing, pane, key, postedBlocks, updates } = hookTerminal();
+  const replies: Array<[string, HookDecision | null]> = [];
+  const posted = () => postedBlocks.map(b => promptIdInButtonBlock(b)).filter((id): id is number => id !== undefined);
+  try {
+    agent.hcBlockedAt = 1_000;
+    engine.offerHookPermission(pane, HOOKED_MKDIR, d => replies.push(["first", d]));
+    await adopt(engine, pairing, "herdr-core", agent.ref);
+    await waitFor(() => posted().length === 1);
+    // The `working` between two dialogs lasts about 0.1 s, so a poll sees only a newer blocked report.
+    agent.hcBlockedAt = 2_000;
+    engine.offerHookPermission(pane, { ...HOOKED_MKDIR, tool_input: { command: "mkdir second" } }, d => replies.push(["second", d]));
+    await waitFor(() => replies.length === 1 && posted().length === 2);
+    assert.deepEqual(replies, [["first", null]]);
+    assert.equal((await engine.answerPermissionButton(pane, posted()[0], "1", key)).ok, false);
+    assert.equal((await engine.answerPermissionButton(pane, posted()[1], "1", key)).ok, true);
+    assert.deepEqual(replies, [["first", null], ["second", { behavior: "allow" }]]);
+    assert.ok(updates.some(u => u.text.includes("端末で回答済み") && u.blocks.length === 0));
+  } finally { engine.abortAll(); }
+});
+
+test("a Slack answer reaches the hook only while the terminal still shows its dialog", async () => {
+  const { engine, agent, pairing, pane, key, postedBlocks, updates } = hookTerminal();
+  const replies: Array<HookDecision | null> = [];
+  try {
+    engine.offerHookPermission(pane, HOOKED_MKDIR, d => replies.push(d));
+    await adopt(engine, pairing, "herdr-core", agent.ref);
+    await waitFor(() => postedBlocks.some(b => promptIdInButtonBlock(b) !== undefined));
+    const id = postedBlocks.map(b => promptIdInButtonBlock(b)).find((n): n is number => n !== undefined)!;
+    // The terminal answers, and the click arrives before any poll has seen it.
+    agent.evidence = { kind: "classified", status: "working" };
+    assert.equal((await engine.answerPermissionButton(pane, id, "1", key)).ok, false);
+    assert.deepEqual(replies, [null]);
+    assert.ok(updates.some(u => u.text.includes("端末で回答済み") && u.blocks.length === 0));
+  } finally { engine.abortAll(); }
+});
+
 test("a missing hook is announced once after two seconds and folder trust has its own notice", t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
   const { engine, agent, pane, pairing, posts, screenReads } = hookTerminal();

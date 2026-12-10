@@ -116,10 +116,24 @@ all of which Claude Code listed as background agents), no terminal dialog
 appeared while the hook waited and the terminal did not report `blocked`, so
 answer it from Slack. Its post stays open until it is answered or the
 subagent ends. When the blocked state
-ends without an answer from Slack, the Slack post loses its buttons and says
-the dialog was answered at the terminal or expired (for example, an auto-deny
-countdown). Claude Code 2.1.337 does not tell the hook which of the two
-happened: it leaves the hook running in both cases, and the Spoke ends it.
+ends without an answer from Slack, or herdr-core reports a newer blocked state
+because the terminal answered and went straight to the next dialog, the Slack
+post loses its buttons and says the dialog was answered at the terminal or
+expired (for example, an auto-deny countdown). Claude Code 2.1.337 does not
+tell the hook which of the two happened: it leaves the hook running in both
+cases, and the Spoke ends it. It also still applies a decision the hook sends
+after the terminal answered — a late Deny stopped a command the terminal had
+allowed — so the Spoke reads the terminal again when a Slack button is
+pressed, and refuses the answer if the dialog is gone.
+
+The post closes on the terminal's status rather than on the conversation
+transcript: a long command allowed at the terminal writes nothing to the
+transcript until it finishes, and its post would stay answerable meanwhile.
+Nor does it wait for the status to stay changed for a while before closing:
+every second of waiting is a second in which a Slack Deny can still stop a
+command the terminal allowed. In Claude Code 2.1.337 the status stayed
+`blocked` through an auto-deny countdown and while background shells and
+subagents finished.
 If no hook arrives within two seconds of a blocked report, Slack asks you to
 answer in the terminal. That happens without the hook, and also for a dialog
 that opened while no Spoke paired to the terminal was running: its hook has
