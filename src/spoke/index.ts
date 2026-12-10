@@ -14,7 +14,7 @@ import { CommandHandler, stripComposerAttribution, stripMention } from "../comma
 import { BackgroundWatcher } from "../watcher.js";
 import { VERSION } from "../version.js";
 import { WsRpc } from "../ws/rpc.js";
-import { configureHook, hookCommand } from "../hook/settings.js";
+import { configureHook, hookCommand, launcherPath } from "../hook/settings.js";
 import { runPermissionHook } from "../hook/cli.js";
 import { hookSocketName, startHookServer } from "../hook/socket.js";
 import { acquireSingleInstanceLock } from "./lock.js";
@@ -348,7 +348,7 @@ async function main() {
   const action = process.argv[2];
   if (action === "install" || action === "uninstall") {
     const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-    const command = hookCommand(process.execPath, process.versions.bun ? undefined : process.argv[1]);
+    const command = hookCommand(launcherPath(process.execPath, process.env.PATH), process.versions.bun ? undefined : process.argv[1]);
     configureHook(configDir, action === "install" ? command : null);
     console.log(`PermissionRequest hook ${action}ed in ${join(configDir, "settings.json")}`);
     return;

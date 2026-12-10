@@ -19,6 +19,9 @@ would have to keep. Pin an exact version if that matters to you.
   Claude Code on herdr-core reach Slack as JSON from Claude Code, and the Slack
   answer goes back as the hook's decision. See
   [Answering Claude Code permission prompts through a hook](docs/spoke-setup.md#answering-claude-code-permission-prompts-through-a-hook).
+  The hook runs the executable through the `PATH` entry that links to it
+  (`/opt/homebrew/bin/node`), not the versioned file behind it
+  (`Cellar/node/<version>/bin/node`), which the next `brew upgrade` deletes.
 
 ### Changed
 

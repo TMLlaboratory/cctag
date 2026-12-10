@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { configureHook, hookCommand } from "./settings.js";
+import { configureHook, hookCommand, launcherPath } from "./settings.js";
 
 test("install and uninstall follow the settings symlink, preserve its mode and keep neighboring hooks", t => {
   const dir = mkdtempSync(join(tmpdir(), "cctag-settings-"));
@@ -31,7 +31,7 @@ test("install and uninstall follow the settings symlink, preserve its mode and k
   assert.equal(read.hooks.PermissionRequest.length, 2);
   const [hook] = read.hooks.PermissionRequest[1].hooks;
   assert.equal(hook.timeout, 86400);
-  assert.ok(hook.command.includes(process.execPath));
+  assert.ok(hook.command.includes(launcherPath(process.execPath, process.env.PATH)));
   assert.ok(!hook.command.includes("previous checkout"));
   run("install");
   assert.equal(readFileSync(target, "utf8"), installed);
@@ -73,4 +73,23 @@ test("native and checkout commands run their absolute paths with hook as one arg
     const { HC_TERMINAL_ID: _, ...outside } = process.env;
     assert.equal(run(outside), "");
   }
+});
+
+test("the hook starts the executable through the PATH entry that links to it, not the versioned file behind it", t => {
+  const dir = mkdtempSync(join(tmpdir(), "cctag-launcher-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Homebrew's layout: bin/node links to Cellar/node/<version>/bin/node, which the next upgrade deletes.
+  const versioned = join(dir, "Cellar", "node", "26.15.0", "bin", "node");
+  mkdirSync(join(dir, "Cellar", "node", "26.15.0", "bin"), { recursive: true });
+  writeFileSync(versioned, "", { mode: 0o755 });
+  mkdirSync(join(dir, "bin"));
+  symlinkSync("../Cellar/node/26.15.0/bin/node", join(dir, "bin", "node"));
+  // A different node earlier on PATH must not be taken for the running one.
+  mkdirSync(join(dir, "other"));
+  writeFileSync(join(dir, "other", "node"), "", { mode: 0o755 });
+  const path = [join(dir, "other"), "relative/bin", join(dir, "bin")].join(delimiter);
+  assert.equal(launcherPath(versioned, path), join(dir, "bin", "node"));
+  assert.equal(launcherPath(versioned, join(dir, "other")), versioned);
+  assert.equal(launcherPath(versioned, undefined), versioned);
+  assert.equal(launcherPath(join(dir, "missing"), path), join(dir, "missing"));
 });
