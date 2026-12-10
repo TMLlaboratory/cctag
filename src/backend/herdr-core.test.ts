@@ -41,6 +41,9 @@ const SHAPES = JSON.parse(readFileSync(new URL("hc-composer-shapes.ansi.json", F
 const BACKGROUND = JSON.parse(readFileSync(new URL("hc-background-shells.ansi.json", FIXTURES), "utf8")) as {
   cols: number; rows: number; frame: string; get: { records: Record<string, unknown> };
 };
+const BACKGROUND_AGENT = JSON.parse(readFileSync(new URL("hc-background-agent.ansi.json", FIXTURES), "utf8")) as {
+  cols: number; rows: number; frame: string; get: { records: Record<string, unknown> };
+};
 const EMPTY = PAINTS["review-empty"]!;
 const DRAFT = PAINTS["caret-middle"]!;
 const STASHED = PAINTS["review-stashed"]!;
@@ -590,6 +593,16 @@ test("core sends to a Claude Code kept working only by a background task once it
       assert.deepEqual(writes(fake), []);
     });
   }
+});
+
+test("core sends to a Claude Code waiting on a background agent listed under a blank footer row", async () => {
+  const options = { paints: [BACKGROUND_AGENT.frame], size: { cols: BACKGROUND_AGENT.cols, rows: BACKGROUND_AGENT.rows } };
+  const working = { ...SUBMIT_TERMINAL, status: "working", records: BACKGROUND_AGENT.get.records };
+  await withCore([working], options, async (backend, fake) => {
+    assert.deepEqual(await backend.submit(await submitRef(backend), "go", { ...CTX, turnEnded: async () => true }),
+      { status: "started", draftStashed: false });
+    assert.deepEqual(writes(fake), [["send", "--json", "--", "t1", "go"]]);
+  });
 });
 
 test("core sends over an empty composer, a placeholder or a suggestion without any key", async () => {

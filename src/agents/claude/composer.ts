@@ -14,7 +14,8 @@ export const COMPOSER_BOTTOM_RULE_RE = /^[─━]+$/u;
 // /rename draws the session name into the upper rule only (Claude Code 2.1.291, #28).
 export const NAMED_COMPOSER_TOP_RULE_RE = /^[─━]+ .+ [─━]+$/u;
 const PROMPT = "❯\u00a0";
-const SGR = /\x1b\[[0-9;]*m/g;
+// Colon subparameters only style text: file links are drawn with a dotted underline, `ESC[4:4m` (Claude Code 2.1.337).
+const SGR = /\x1b\[[0-9;:]*m/g;
 const ALTERNATE_SCREEN = /\x1b\[\?(?:47|1047|1049)h/u;
 const ALTERNATE_PAINT = /^\x1b\[\?1049h\x1b\[!p(\x1b\[\?25l)?(?:\x1b\[\?(?:1000|1002|1003|1004|1006|2004|2031)h)*\x1b\[3g(?:\x1b\[\d+G\x1bH)*\x1b\[H/u;
 // Not exactly one 7501 record: each running background task adds its own after the root (Claude Code 2.1.332–2.1.333).
@@ -54,7 +55,7 @@ function parseFrame(lines: string[], index: number, cols: number, column?: numbe
   if (upper !== lower && (!NAMED_COMPOSER_TOP_RULE_RE.test(upper) ||
     [...upper].reduce((width, char) => width + cellWidth(char.codePointAt(0)!), 0) !== cols)) return null;
   const footer = lines.slice(end + 2).map(stripVTControlCharacters).join("\n").trimEnd();
-  if (footer.split("\n").some((line) => !/^ {2,}\S/u.test(line)) ||
+  if (!footer || footer.split("\n").some((line) => line.trim() !== "" && !/^ {2,}\S/u.test(line)) ||
     /(?:^|\s)❯|esc to (?:close|exit)/iu.test(footer)) return null;
   if (!promptRow(start)) return null;
   const above = stripVTControlCharacters(lines.slice(1, start - 1).join("\n")).trimEnd().split("\n").slice(-3);
