@@ -61,6 +61,8 @@ function pickerStatusIcon(agent: AgentInfo): string {
  * Grouped by backend and project directory via Slack's native `option_groups`,
  * with terminal titles when available. Title-less Orca rows use the agent name
  * and a short pane ID; Herdr rows keep their backend-provided display ID.
+ * Each option also ends with its project directory, because Slack's type-ahead
+ * searches option text and not group labels.
  */
 export function agentPickerBlocks(result: ListResult, enabledBackends: readonly BackendName[]) {
   const agents = result.agents;
@@ -102,12 +104,13 @@ export function agentPickerBlocks(result: ListResult, enabledBackends: readonly 
         option_groups: [...groups.values()].map(({ label: groupLabel, cwd, agents: group }) => ({
           label: { type: "plain_text", text: `${groupLabel} · ${dirLabel(cwd)}`.slice(0, 75) },
           options: group.map((agent) => {
-            const prefix = agent.agent !== "claude" ? `[${agent.agent}] ` : "";
-            const label = pickerLabel(agent);
+            const head = `${pickerStatusIcon(agent)} ${agent.agent !== "claude" ? `[${agent.agent}] ` : ""}`;
+            const tail = ` · ${dirLabel(cwd)}`;
+            const label = pickerLabel(agent).slice(0, Math.max(0, 75 - head.length - tail.length));
             return {
               text: {
                 type: "plain_text",
-                text: `${pickerStatusIcon(agent)} ${prefix}${label}`.slice(0, 75),
+                text: `${head}${label}${tail}`.slice(0, 75),
               },
               value: agent.ref.target,
             };

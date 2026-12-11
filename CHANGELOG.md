@@ -22,6 +22,9 @@ would have to keep. Pin an exact version if that matters to you.
   dialog on the same terminal also accepts a thread reply. If a reply is
   ambiguous, cctag lists the candidate numbers with their question headers or
   plan approval labels.
+- The `@cctag connect` picker ends each option with its project directory, so
+  typing part of a project name (`iri` for `irireshi`) finds its terminals.
+  Slack's type-ahead searches option text, not the group labels.
 
 ## [0.8.0] - 2026-12-11
 
