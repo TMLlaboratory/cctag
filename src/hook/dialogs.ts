@@ -169,10 +169,11 @@ export class HookDialogs {
     });
   }
 
-  private finish(d: Dialog, decision: HookDecision | null, text: string): void {
-    if (!this.dialogs.delete(d)) return;
+  private finish(d: Dialog, decision: HookDecision | null, text: string): boolean {
+    if (!this.dialogs.delete(d)) return false;
     if (!d.gone) d.reply(decision);
     void d.post?.then(handle => handle.update(d.gone ? CLOSED : text, [])).catch(console.error);
+    return true;
   }
 
   clear(paneId?: string): void {
@@ -208,8 +209,7 @@ export class HookDialogs {
     if (!d) return false;
     const decision = d.questions.length && num === "no" ? decline : d.menu?.decisions.get(num);
     if (!decision || !await this.stillWaiting(d)) return false;
-    this.finish(d, decision, `→ ${d.menu?.menu.choices.find(c => c.num === num)?.label ?? "回答を辞退しました"}${actor ? `（${actor}）` : ""}`);
-    return true;
+    return this.finish(d, decision, `→ ${d.menu?.menu.choices.find(c => c.num === num)?.label ?? "回答を辞退しました"}${actor ? `（${actor}）` : ""}`);
   }
 
   async selection(pane: string, id: number, key: string | undefined, choice: number | number[], actor?: string): Promise<boolean> {
@@ -241,7 +241,7 @@ export class HookDialogs {
       const numbers = optionNumbersIn(value, q);
       this.answerQuestion(d, q, numbers ? numbers.map(i => q.options[i].label).join(", ") : value);
     } else if (!q && kind === "plan") {
-      this.finish(d, { behavior: "deny", message: value }, `→ 修正を依頼しました: ${value}`);
+      return this.finish(d, { behavior: "deny", message: value }, `→ 修正を依頼しました: ${value}`);
     } else return false;
     return true;
   }
