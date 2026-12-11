@@ -111,7 +111,8 @@ request in its thread. If none handles it, the hook exits without output.
   approval of edits. To request changes, reply in the thread. Claude receives
   that text as the reason for denying the plan and can revise it.
 - When several requests accept a thread reply at once, prefix the reply with
-  the `#number` shown in the intended post.
+  the request's `#number`. Later posts show their own numbers. If you reply
+  without a number, cctag lists every candidate's number.
 
 The terminal dialog stays open while the hook waits. A subagent's request was
 the exception with Claude Code 2.1.337: in each run tried (four subagents,

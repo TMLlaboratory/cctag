@@ -3091,6 +3091,50 @@ const fruit = { question: "Which fruit?", header: "Fruit", multiSelect: true,
   options: [{ label: "Apple", description: "red", preview: "apple preview" }, { label: "Pear" }, { label: "Cherry" }] };
 const color = { question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Blue" }, { label: "Green" }] };
 
+test("a single hook question omits the reply number hint", async () => {
+  const { engine, pane, postedBlocks } = hookTerminal();
+  const input = { ...HOOKED_MKDIR, tool_name: "AskUserQuestion", tool_input: { questions: [color] } };
+  try {
+    engine.offerHookPermission(pane, input, () => {});
+    await waitFor(() => postedBlocks.length === 1);
+    const id = promptIdFromPostedBlocks(postedBlocks);
+    assert.doesNotMatch(JSON.stringify(postedBlocks[0]), new RegExp(`回答待ち|#${id}`));
+  } finally { engine.abortAll(); }
+});
+
+test("a single hook plan keeps the revision hint without a reply number", async () => {
+  const { engine, pane, postedBlocks } = hookTerminal();
+  const input = { ...HOOKED_MKDIR, tool_name: "ExitPlanMode", tool_input: { plan: "First inspect README.md" } };
+  try {
+    engine.offerHookPermission(pane, input, () => {});
+    await waitFor(() => postedBlocks.length === 1);
+    const id = promptIdFromPostedBlocks(postedBlocks);
+    const blocks = JSON.stringify(postedBlocks[0]);
+    assert.match(blocks, /修正してほしい点はスレッドに返信してください。/);
+    assert.doesNotMatch(blocks, new RegExp(`#${id}`));
+  } finally { engine.abortAll(); }
+});
+
+test("an ambiguous hook thread reply lists both question numbers and headers", async () => {
+  const { engine, pane, postedBlocks } = hookTerminal();
+  try {
+    engine.offerHookPermission(pane, { ...HOOKED_MKDIR, tool_name: "AskUserQuestion", tool_input: { questions: [color] } }, () => {});
+    await waitFor(() => postedBlocks.length === 1);
+    engine.offerHookPermission(pane, { ...HOOKED_MKDIR, tool_name: "AskUserQuestion", tool_input: { questions: [fruit] } }, () => {});
+    await waitFor(() => postedBlocks.length === 2);
+    const [first, second] = postedBlocks.map(b => promptIdInButtonBlock(b)!);
+    await assert.rejects(engine.answerQuestionFreeText(pane, "free text"), (error: unknown) => {
+      assert.ok(error instanceof ExpectationLost);
+      assert.match(error.message, new RegExp(`#${first}.*Color`));
+      assert.match(error.message, new RegExp(`#${second}.*Fruit`));
+      assert.match(error.message, /#番号 回答/);
+      assert.equal(error.userMessage, error.message);
+      return true;
+    });
+    assert.match(JSON.stringify(postedBlocks[1]), new RegExp(`#${second} 回答`));
+  } finally { engine.abortAll(); }
+});
+
 test("questions use buttons, previews, checkboxes and thread replies and return all answers together", async () => {
   const { engine, pane, key, postedBlocks } = hookTerminal();
   const input = { ...HOOKED_MKDIR, tool_name: "AskUserQuestion", tool_input: { metadata: { source: "test" },
