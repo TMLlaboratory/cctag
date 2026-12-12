@@ -11,6 +11,10 @@ would have to keep. Pin an exact version if that matters to you.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-13
+
+Spoke only: the Hub and the Hub–Spoke messages are unchanged.
+
 ### Fixed
 
 - Pressing the same Slack button twice on a hook dialog now returns an
@@ -602,7 +606,8 @@ actually starts.
 - A permission prompt's quoted context no longer reaches past the rule that
   bounds it, which used to paste unrelated output into the Slack code block.
 
-[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/TMLlaboratory/cctag/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/TMLlaboratory/cctag/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/TMLlaboratory/cctag/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/TMLlaboratory/cctag/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/TMLlaboratory/cctag/compare/v0.7.0...v0.7.1
