@@ -190,14 +190,39 @@ test("the agent picker groups by backend and cwd with readable title-less Orca l
   assert.deepEqual(groups.map((group) => group.label.text), ["herdr · project", "orca · project"]);
   assert.deepEqual(groups[0]!.options.map((option) => option.value), ["wT:p1", "wT:p2"]);
   assert.deepEqual(groups[0]!.options.map((option) => option.text.text), [
-    "🟢 Claude session",
-    "🟡 [codex] pane-2",
+    "🟢 Claude session · project",
+    "🟡 [codex] pane-2 · project",
   ]);
   assert.deepEqual(groups[1]!.options.map((option) => option.value), [orcaTarget, "orca:omp-pane"]);
   assert.deepEqual(groups[1]!.options.map((option) => option.text.text), [
-    "🔴 Claude Code · e89f6036",
-    "⚪ [omp] OMP session",
+    "🔴 Claude Code · e89f6036 · project",
+    "⚪ [omp] OMP session · project",
   ]);
+});
+
+test("a picker option keeps its project name when the title is cut to Slack's 75 characters", () => {
+  const result: ListResult = {
+    agents: [{
+      ref: { target: "hc:t1", pid: null, processStartedAt: null },
+      backend: "herdr-core",
+      agent: "claude",
+      sessionId: null,
+      cwd: "/work/irireshi",
+      evidence: { kind: "classified", status: "idle" },
+      terminalTitle: "あ".repeat(100),
+      terminalId: "t1",
+      displayId: "t1",
+    }],
+    failures: [],
+    complete: true,
+    notices: [],
+  };
+  const blocks = agentPickerBlocks(result, ["herdr-core"]) as unknown as Array<{
+    accessory: { option_groups: Array<{ options: Array<{ text: { text: string } }> }> };
+  }>;
+  const text = blocks[0]!.accessory.option_groups[0]!.options[0]!.text.text;
+  assert.equal(text.length, 75);
+  assert.match(text, /^🟢 あ+ · irireshi$/u);
 });
 
 test("Orca picker icons use only recognized worktree states", () => {
