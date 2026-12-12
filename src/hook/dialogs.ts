@@ -151,9 +151,12 @@ export class HookDialogs {
       blocks.push(permissionActions(paneId, d.id, [{ num: "no", label: "回答を断る" }]));
     }
     if (q || plan) {
-      const hint = plan ? "修正してほしい点はスレッドに返信してください。" : "";
-      blocks.push({ type: "context", elements: [{ type: "mrkdwn",
-        text: `${hint}回答待ちの投稿が複数ある場合は \`#${d.id} 回答\` と返信してください。` }] });
+      let hint = plan ? "修正してほしい点はスレッドに返信してください。" : "";
+      if ([...this.dialogs].some(other => other !== d && !other.gone && other.pairing.paneId === paneId &&
+        (other.questions.length || other.input.tool_name === "ExitPlanMode"))) {
+        hint += `回答待ちの投稿が複数ある場合は \`#${d.id} 回答\` と返信してください。`;
+      }
+      if (hint) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: hint }] });
     }
     const send = async () => {
       // A single message cannot carry more than 50 Slack blocks.
@@ -230,7 +233,10 @@ export class HookDialogs {
     const matches = [...this.dialogs].filter(d => !d.gone && d.pairing.paneId === pane && d.post &&
       (d.questions.length || d.input.tool_name === "ExitPlanMode") && (!addressed || d.id === Number(addressed[1])));
     if (matches.length > 1) {
-      const hint = "返信先を指定してください。対象の投稿に表示された `#番号 回答` の形式で返信できます。";
+      const candidates = matches
+        .map(d => `• \`#${d.id}\` ${d.questions[d.answers.size]?.header ?? "プランの承認"}`)
+        .join("\n");
+      const hint = `返信先を指定してください。次の候補から番号を選び、\`#番号 回答\` の形式で返信してください。\n${candidates}`;
       throw new ExpectationLost(hint, hint);
     }
     const d = matches[0];

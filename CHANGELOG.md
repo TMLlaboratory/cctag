@@ -16,6 +16,13 @@ would have to keep. Pin an exact version if that matters to you.
 - Pressing the same Slack button twice on a hook dialog now returns an
   "already handled" reply on the second press instead of appearing to accept it.
 
+### Changed
+
+- Claude Code hook dialogs in Slack show a reply number only when another
+  dialog on the same terminal also accepts a thread reply. If a reply is
+  ambiguous, cctag lists the candidate numbers with their question headers or
+  plan approval labels.
+
 ## [0.8.0] - 2026-12-11
 
 Spoke only: the Hub and the Hub–Spoke messages are unchanged. After updating,
