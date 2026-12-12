@@ -3025,6 +3025,22 @@ test("a Slack answer reaches the hook only while the terminal still shows its di
   } finally { engine.abortAll(); }
 });
 
+test("concurrent hook permission clicks accept only one answer", async () => {
+  const { engine, pane, key, postedBlocks } = hookTerminal();
+  const replies: Array<HookDecision | null> = [];
+  try {
+    engine.offerHookPermission(pane, HOOKED_MKDIR, d => replies.push(d));
+    await waitFor(() => postedBlocks.length === 1);
+    const id = promptIdFromPostedBlocks(postedBlocks);
+    const results = await Promise.all([
+      engine.answerPermissionButton(pane, id, "1", key),
+      engine.answerPermissionButton(pane, id, "1", key),
+    ]);
+    assert.deepEqual(replies, [{ behavior: "allow" }]);
+    assert.deepEqual(results.map(result => result.ok), [true, false]);
+  } finally { engine.abortAll(); }
+});
+
 test("a missing hook is announced once after two seconds and folder trust has its own notice", t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
   const { engine, agent, pane, pairing, posts, screenReads } = hookTerminal();
@@ -3135,6 +3151,22 @@ test("both plan approvals return the original input and a revision reaches Claud
       { behavior: "allow", updatedInput: input.tool_input, updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }] },
       { behavior: "deny", message: "Add a test" },
     ]);
+  } finally { engine.abortAll(); }
+});
+
+test("concurrent hook plan feedback accepts only one answer", async () => {
+  const { engine, pane, postedBlocks } = hookTerminal();
+  const input = { ...HOOKED_MKDIR, tool_name: "ExitPlanMode", tool_input: { plan: "First inspect README.md" } };
+  const replies: Array<HookDecision | null> = [];
+  try {
+    engine.offerHookPermission(pane, input, d => replies.push(d));
+    await waitFor(() => postedBlocks.length === 1);
+    const results = await Promise.all([
+      engine.answerPlanFeedback(pane, "Add a test"),
+      engine.answerPlanFeedback(pane, "Add a test"),
+    ]);
+    assert.deepEqual(replies, [{ behavior: "deny", message: "Add a test" }]);
+    assert.deepEqual(results.map(result => result.ok), [true, false]);
   } finally { engine.abortAll(); }
 });
 
